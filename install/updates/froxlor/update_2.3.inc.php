@@ -400,3 +400,35 @@ if (Froxlor::isFroxlorVersion('2.3.17')) {
 	Update::showUpdateStep("Updating from 2.3.17 to 2.3.18", false);
 	Froxlor::updateToVersion('2.3.18');
 }
+
+if (Froxlor::isDatabaseVersion('202611220')) {
+
+	Update::showUpdateStep("Checking for domains which do not belong to the admin of their customer");
+	$foreign = [];
+	$foreign_stmt = Database::query("
+		SELECT d.`domain`, c.`loginname` FROM `" . TABLE_PANEL_DOMAINS . "` d
+		JOIN `" . TABLE_PANEL_CUSTOMERS . "` c ON c.`customerid` = d.`customerid`
+		WHERE d.`adminid` <> c.`adminid` AND d.`parentdomainid` = '0'
+	");
+	while ($row = $foreign_stmt->fetch(\PDO::FETCH_ASSOC)) {
+		$foreign[] = $row['domain'] . ' (customer ' . $row['loginname'] . ')';
+	}
+	if (empty($foreign)) {
+		Update::lastStepStatus(0);
+	} elseif (Settings::Get('panel.allow_domain_change_admin') == '1') {
+		// can be intended if the domain-admin has been set explicitly
+		Update::lastStepStatus(1, 'found ' . count($foreign) . ' domain(s)', 'The following domains are assigned to another admin than the one of their customer, that admin has full access to them. Please check whether this is intended: ' . implode(', ', $foreign));
+	} else {
+		// domains which were moved to a customer of another admin remained with the previous admin
+		Database::query("
+			UPDATE `" . TABLE_PANEL_DOMAINS . "` d
+			JOIN `" . TABLE_PANEL_CUSTOMERS . "` c ON c.`customerid` = d.`customerid`
+			SET d.`adminid` = c.`adminid`
+			WHERE d.`adminid` <> c.`adminid`
+		");
+		\Froxlor\User::updateCounters();
+		Update::lastStepStatus(1, 'corrected ' . count($foreign) . ' domain(s)', 'The following domains were still assigned to a previous admin and are now assigned to the admin of their customer: ' . implode(', ', $foreign));
+	}
+
+	Froxlor::updateToDbVersion('202611280');
+}
