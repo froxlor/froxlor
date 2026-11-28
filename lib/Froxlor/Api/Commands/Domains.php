@@ -1456,6 +1456,32 @@ class Domains extends ApiCommand implements ResourceEntity
 					}
 				} else {
 					$adminid = $result['adminid'];
+					if ($customerid != $result['customerid']) {
+						// the domain moves to a customer of another admin, it has to follow
+						// its new customer or the previous admin would keep access to it
+						$oldcustomer_stmt = Database::prepare("
+							SELECT `adminid` FROM `" . TABLE_PANEL_CUSTOMERS . "` WHERE `customerid` = :customerid
+						");
+						$oldcustomer = Database::pexecute_first($oldcustomer_stmt, [
+							'customerid' => $result['customerid']
+						], true, true);
+						if (empty($oldcustomer) || $oldcustomer['adminid'] != $customer['adminid']) {
+							$adminid = (int)$customer['adminid'];
+						}
+						if ($adminid != $result['adminid']) {
+							$admin_stmt = Database::prepare("
+								SELECT * FROM `" . TABLE_PANEL_ADMINS . "`
+								WHERE `adminid` = :adminid AND ( `domains_used` < `domains` OR `domains` = '-1' )
+							");
+							$admin = Database::pexecute_first($admin_stmt, [
+								'adminid' => $adminid
+							], true, true);
+
+							if (empty($admin) || $admin['adminid'] != $adminid) {
+								Response::standardError('admindoesntexist', '', true);
+							}
+						}
+					}
 				}
 			} else {
 				$adminid = $result['adminid'];
@@ -1927,7 +1953,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				Database::pexecute($upd_stmt, $upd_data, true, true);
 			}
 
-			if ($adminid != $result['adminid'] && Settings::Get('panel.allow_domain_change_admin') == '1') {
+			if ($adminid != $result['adminid']) {
 				$upd_stmt = Database::prepare("
 					UPDATE `" . TABLE_PANEL_ADMINS . "` SET `domains_used` = `domains_used` + 1 WHERE `adminid` = :adminid
 				");
