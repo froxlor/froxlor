@@ -326,6 +326,66 @@ class Domain
 	}
 
 	/**
+	 * Removes allowed-sender entries which must not exist (any longer): entries of
+	 * email-accounts which do not exist anymore (the address can be created again by
+	 * someone else) and entries for a domain on this system which does not belong to
+	 * the customer of the email-account. Has to be called whenever email-accounts are
+	 * removed or a domain is added to / moved to a customer.
+	 *
+	 * @return void
+	 * @throws \Exception
+	 */
+	public static function removeInvalidAllowedSenders()
+	{
+		$sel_stmt = Database::query("
+			SELECT `s`.`id`, `s`.`allowed_sender`, `u`.`customerid`
+			FROM `" . TABLE_MAIL_SENDER_ALIAS . "` `s`
+			LEFT JOIN `" . TABLE_MAIL_USERS . "` `u` ON `u`.`username` = `s`.`email`
+		");
+		$del_stmt = Database::prepare("DELETE FROM `" . TABLE_MAIL_SENDER_ALIAS . "` WHERE `id` = :id");
+		$owners = [];
+		while ($row = $sel_stmt->fetch(PDO::FETCH_ASSOC)) {
+			$remove = is_null($row['customerid']);
+			if (!$remove) {
+				$domain = substr($row['allowed_sender'], strrpos($row['allowed_sender'], '@') + 1);
+				if (!array_key_exists($domain, $owners)) {
+					$owners[$domain] = self::getLocalDomainOwner($domain);
+				}
+				$remove = !is_null($owners[$domain]) && $owners[$domain] != (int)$row['customerid'];
+			}
+			if ($remove) {
+				Database::pexecute($del_stmt, ['id' => $row['id']]);
+			}
+		}
+	}
+
+	/**
+	 * Returns the id of the customer who owns the given domain-name on this system.
+	 * If the name itself is not known, the closest known domain above it decides
+	 * (sub.example.com belongs to the owner of example.com).
+	 *
+	 * @param string $domain
+	 *
+	 * @return int|null customerid or null if neither the domain nor a domain above it is known
+	 * @throws \Exception
+	 */
+	public static function getLocalDomainOwner(string $domain): ?int
+	{
+		$sel_stmt = Database::prepare("
+			SELECT `customerid` FROM `" . TABLE_PANEL_DOMAINS . "` WHERE `domain` = :domain
+		");
+		$domain = strtolower(trim($domain, '.'));
+		while (strpos($domain, '.') !== false) {
+			$result = Database::pexecute_first($sel_stmt, ['domain' => $domain]);
+			if ($result) {
+				return (int)$result['customerid'];
+			}
+			$domain = substr($domain, strpos($domain, '.') + 1);
+		}
+		return null;
+	}
+
+	/**
 	 * @param int $aliasDestinationDomainID
 	 * @param FroxlorLogger $log
 	 *

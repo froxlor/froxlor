@@ -444,6 +444,8 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			// Using nameserver, insert a task which rebuilds the server config
 			Cronjob::inserttask(TaskId::REBUILD_DNS);
 
+			// nobody else may be allowed to send as this domain (e.g. set while it was still unknown/external)
+			Domain::removeInvalidAllowedSenders();
 			$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_INFO, "[API] added subdomain '" . $completedomain . "'");
 
 			$result = $this->apiCall('SubDomains.get', [
@@ -849,6 +851,7 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			Database::pexecute($stmt, $params, true, true);
 			$stmt = Database::prepare("DELETE FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `customerid`= :customerid AND `domainid`= :domainid");
 			Database::pexecute($stmt, $params, true, true);
+			Domain::removeInvalidAllowedSenders();
 			$idna_convert = new IdnaWrapper();
 			$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_NOTICE, "[API] automatically deleted mail-table entries for '" . $idna_convert->decode($result['domain']) . "'");
 		}
@@ -1227,20 +1230,17 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			throw new Exception("You cannot edit this resource", 405);
 		}
 
-		if ($result['isemaildomain'] == '1') {
-			// check for e-mail addresses
-			$emails_stmt = Database::prepare("
-				SELECT COUNT(`id`) AS `count` FROM `" . TABLE_MAIL_VIRTUAL . "`
-				WHERE `customerid` = :customerid AND `domainid` = :domainid
-			");
-			$emails = Database::pexecute_first($emails_stmt, [
-				"customerid" => $customer['customerid'],
-				"domainid" => $id
-			], true, true);
+		// check for e-mail addresses (regardless of the is-email-domain flag, as the
+		// main-domain can switch it off for its subdomains without removing the addresses)
+		$emails_stmt = Database::prepare("
+			SELECT COUNT(`id`) AS `count` FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `domainid` = :domainid
+		");
+		$emails = Database::pexecute_first($emails_stmt, [
+			"domainid" => $id
+		], true, true);
 
-			if ($emails['count'] != '0') {
-				Response::standardError('domains_cantdeletedomainwithemail', '', true);
-			}
+		if ($emails['count'] != '0') {
+			Response::standardError('domains_cantdeletedomainwithemail', '', true);
 		}
 
 		if ((int)$result['aliasdomain'] !== 0) {

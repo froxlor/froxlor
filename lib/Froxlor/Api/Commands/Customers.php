@@ -1960,6 +1960,9 @@ class Customers extends ApiCommand implements ResourceEntity
 				'id' => $id
 			], true, true);
 
+			// delete allowed-senders of these accounts
+			\Froxlor\Domain\Domain::removeInvalidAllowedSenders();
+
 			// delete mail-addresses
 			$stmt = Database::prepare("DELETE FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `customerid` = :id");
 			Database::pexecute($stmt, [

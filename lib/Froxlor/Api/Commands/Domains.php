@@ -944,6 +944,8 @@ class Domains extends ApiCommand implements ResourceEntity
 						Cronjob::inserttask(TaskId::REBUILD_RSPAMD);
 					}
 
+					// nobody else may be allowed to send as this domain (e.g. set while it was still unknown/external)
+					Domain::removeInvalidAllowedSenders();
 					$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_WARNING, "[API] added domain '" . $domain . "'");
 
 					$result = $this->apiCall('Domains.get', [
@@ -1459,13 +1461,22 @@ class Domains extends ApiCommand implements ResourceEntity
 					if ($customerid != $result['customerid']) {
 						// the domain moves to a customer of another admin, it has to follow
 						// its new customer or the previous admin would keep access to it
+						// (unless it is assigned to an admin who can access all customers anyway)
 						$oldcustomer_stmt = Database::prepare("
 							SELECT `adminid` FROM `" . TABLE_PANEL_CUSTOMERS . "` WHERE `customerid` = :customerid
 						");
 						$oldcustomer = Database::pexecute_first($oldcustomer_stmt, [
 							'customerid' => $result['customerid']
 						], true, true);
-						if (empty($oldcustomer) || $oldcustomer['adminid'] != $customer['adminid']) {
+						$domainadmin_stmt = Database::prepare("
+							SELECT `customers_see_all` FROM `" . TABLE_PANEL_ADMINS . "` WHERE `adminid` = :adminid
+						");
+						$domainadmin = Database::pexecute_first($domainadmin_stmt, [
+							'adminid' => $result['adminid']
+						], true, true);
+						if ((empty($domainadmin) || $domainadmin['customers_see_all'] != '1')
+							&& (empty($oldcustomer) || $oldcustomer['adminid'] != $customer['adminid'])
+						) {
 							$adminid = (int)$customer['adminid'];
 						}
 						if ($adminid != $result['adminid']) {
@@ -1886,6 +1897,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				Database::pexecute($del_stmt, [
 					'id' => $id
 				], true, true);
+				Domain::removeInvalidAllowedSenders();
 				$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_NOTICE, "[API] deleted domain #" . $id . " from mail-tables as is-email-domain was set to 0");
 			}
 
@@ -2099,14 +2111,13 @@ class Domains extends ApiCommand implements ResourceEntity
 				$upd_stmt = Database::prepare("
 					UPDATE `" . TABLE_MAIL_USERS . "`
 					SET `postfix`= :yesno, `pop3` = :pop3, `imap` = :imap
-					WHERE `customerid` = :customerid AND `domainid` = :domainid
+					WHERE `customerid` = :customerid AND `domainid` IN (" . $domaintree_idlist . ")
 				");
 				Database::pexecute($upd_stmt, [
 					'yesno' => $yesno,
 					'pop3' => $pop3,
 					'imap' => $imap,
-					'customerid' => $customerid,
-					'domainid' => $id
+					'customerid' => $customerid
 				]);
 
 				$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_NOTICE, "[API] " . ($deactivated ? 'deactivated' : 'reactivated') . " domain '" . $result['domain'] . "'");
@@ -2215,14 +2226,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				}
 
 				// remove allowed-senders between the moved domains and accounts of other customers
-				$del_stmt = Database::prepare("
-					DELETE `s` FROM `" . TABLE_MAIL_SENDER_ALIAS . "` `s`
-					JOIN `" . TABLE_MAIL_USERS . "` `u` ON `u`.`username` = `s`.`email`
-					JOIN `" . TABLE_PANEL_DOMAINS . "` `d` ON `d`.`domain` = SUBSTRING_INDEX(`s`.`allowed_sender`, '@', -1)
-					WHERE `d`.`customerid` <> `u`.`customerid`
-					AND (`u`.`domainid` IN (" . $domaintree_idlist . ") OR `d`.`id` IN (" . $domaintree_idlist . "))
-				");
-				Database::pexecute($del_stmt, [], true, true);
+				Domain::removeInvalidAllowedSenders();
 
 				Cronjob::inserttask(TaskId::REBUILD_VHOST);
 			}
@@ -2395,6 +2399,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				$del_stmt = Database::prepare("
 						DELETE FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE " . $idString);
 				Database::pexecute($del_stmt, $paramString, true, true);
+				Domain::removeInvalidAllowedSenders();
 				$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_NOTICE, "[API] deleted domain/s from mail-tables");
 			}
 

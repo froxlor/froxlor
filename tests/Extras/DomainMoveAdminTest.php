@@ -139,49 +139,68 @@ class DomainMoveAdminTest extends TestCase
 	/**
 	 * @depends testMoveDomainBetweenCustomersOfSameAdminKeepsAdmin
 	 */
-	public function testMoveDomainToCustomerOfOtherAdminMovesAdmin()
+	public function testMoveDomainOfFullAdminToCustomerOfResellerKeepsAdmin()
 	{
 		global $admin_userdata;
 
-		$old_before = self::getAdmin((int)$admin_userdata['adminid']);
-		$new_before = self::getAdmin((int)self::$reseller['adminid']);
+		$before = self::getAdmin((int)$admin_userdata['adminid']);
 
+		// a domain assigned to an admin who sees all customers anyway stays with that admin
 		$json_result = Domains::getLocal($admin_userdata, [
 			'domainname' => 'mvadm.local',
 			'customerid' => self::$custReseller['customerid']
 		])->update();
 		$result = json_decode($json_result, true)['data'];
 		$this->assertEquals(self::$custReseller['customerid'], $result['customerid']);
-		$this->assertEquals(self::$reseller['adminid'], $result['adminid']);
 
-		// the subdomains follow as well
 		$this->assertEquals([
-			'mvadm.local' => (int)self::$reseller['adminid'],
-			'shop.mvadm.local' => (int)self::$reseller['adminid']
+			'mvadm.local' => (int)$admin_userdata['adminid'],
+			'shop.mvadm.local' => (int)$admin_userdata['adminid']
 		], self::getDomainAdminIds());
-
-		// domain usage is booked to the new admin
-		$this->assertEquals($old_before['domains_used'] - 1, self::getAdmin((int)$admin_userdata['adminid'])['domains_used']);
-		$this->assertEquals($new_before['domains_used'] + 1, self::getAdmin((int)self::$reseller['adminid'])['domains_used']);
-
-		// the reseller of the new customer can manage the domain
-		$json_result = Domains::getLocal(self::$reseller, ['domainname' => 'mvadm.local'])->get();
-		$this->assertEquals('mvadm.local', json_decode($json_result, true)['data']['domain']);
+		$this->assertEquals($before['domains_used'], self::getAdmin((int)$admin_userdata['adminid'])['domains_used']);
 	}
 
-	/**
-	 * @depends testMoveDomainToCustomerOfOtherAdminMovesAdmin
-	 */
-	public function testPreviousResellerLosesDomainWhenMovedAway()
+	public function testMoveDomainOfResellerToCustomerOfOtherAdminMovesAdmin()
 	{
 		global $admin_userdata;
 
-		Domains::getLocal($admin_userdata, [
-			'domainname' => 'mvadm.local',
+		// the reseller hosts a domain for its own customer
+		Domains::getLocal(self::$reseller, [
+			'domain' => 'mvres.local',
+			'customerid' => self::$custReseller['customerid'],
+			'caneditdomain' => 1
+		])->add();
+		SubDomains::getLocal(self::$reseller, [
+			'subdomain' => 'shop',
+			'domain' => 'mvres.local',
+			'customerid' => self::$custReseller['customerid']
+		])->add();
+
+		$old_before = self::getAdmin((int)self::$reseller['adminid']);
+		$new_before = self::getAdmin((int)$admin_userdata['adminid']);
+
+		$json_result = Domains::getLocal($admin_userdata, [
+			'domainname' => 'mvres.local',
 			'customerid' => self::$custAdmin['customerid']
 		])->update();
+		$result = json_decode($json_result, true)['data'];
+		$this->assertEquals(self::$custAdmin['customerid'], $result['customerid']);
+		$this->assertEquals($admin_userdata['adminid'], $result['adminid']);
 
+		// the subdomains follow as well
+		$stmt = Database::prepare("
+			SELECT COUNT(*) AS `cnt` FROM `" . TABLE_PANEL_DOMAINS . "`
+			WHERE `domain` IN ('mvres.local', 'shop.mvres.local') AND `adminid` = :adminid
+		");
+		$count = Database::pexecute_first($stmt, ['adminid' => $admin_userdata['adminid']]);
+		$this->assertEquals(2, $count['cnt']);
+
+		// domain usage is booked to the new admin
+		$this->assertEquals($old_before['domains_used'] - 1, self::getAdmin((int)self::$reseller['adminid'])['domains_used']);
+		$this->assertEquals($new_before['domains_used'] + 1, self::getAdmin((int)$admin_userdata['adminid'])['domains_used']);
+
+		// the previous reseller has no access to the domain anymore
 		$this->expectExceptionCode(404);
-		Domains::getLocal(self::$reseller, ['domainname' => 'mvadm.local'])->get();
+		Domains::getLocal(self::$reseller, ['domainname' => 'mvres.local'])->get();
 	}
 }

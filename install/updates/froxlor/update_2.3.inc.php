@@ -403,12 +403,14 @@ if (Froxlor::isFroxlorVersion('2.3.17')) {
 
 if (Froxlor::isDatabaseVersion('202611220')) {
 
-	Update::showUpdateStep("Checking for domains which do not belong to the admin of their customer");
+	Update::showUpdateStep("Checking for domains which are assigned to a reseller who does not manage their customer");
 	$foreign = [];
 	$foreign_stmt = Database::query("
 		SELECT d.`domain`, c.`loginname` FROM `" . TABLE_PANEL_DOMAINS . "` d
 		JOIN `" . TABLE_PANEL_CUSTOMERS . "` c ON c.`customerid` = d.`customerid`
+		LEFT JOIN `" . TABLE_PANEL_ADMINS . "` a ON a.`adminid` = d.`adminid`
 		WHERE d.`adminid` <> c.`adminid` AND d.`parentdomainid` = '0'
+		AND (a.`adminid` IS NULL OR a.`customers_see_all` = '0')
 	");
 	while ($row = $foreign_stmt->fetch(\PDO::FETCH_ASSOC)) {
 		$foreign[] = $row['domain'] . ' (customer ' . $row['loginname'] . ')';
@@ -423,12 +425,68 @@ if (Froxlor::isDatabaseVersion('202611220')) {
 		Database::query("
 			UPDATE `" . TABLE_PANEL_DOMAINS . "` d
 			JOIN `" . TABLE_PANEL_CUSTOMERS . "` c ON c.`customerid` = d.`customerid`
+			LEFT JOIN `" . TABLE_PANEL_ADMINS . "` a ON a.`adminid` = d.`adminid`
 			SET d.`adminid` = c.`adminid`
 			WHERE d.`adminid` <> c.`adminid`
+			AND (a.`adminid` IS NULL OR a.`customers_see_all` = '0')
 		");
 		\Froxlor\User::updateCounters();
 		Update::lastStepStatus(1, 'corrected ' . count($foreign) . ' domain(s)', 'The following domains were still assigned to a previous admin and are now assigned to the admin of their customer: ' . implode(', ', $foreign));
 	}
 
 	Froxlor::updateToDbVersion('202611280');
+}
+
+if (Froxlor::isDatabaseVersion('202611280')) {
+
+	Update::showUpdateStep("Removing allowed-senders of deleted email-accounts and of domains of other customers");
+	\Froxlor\Domain\Domain::removeInvalidAllowedSenders();
+	Update::lastStepStatus(0);
+
+	Update::showUpdateStep("Assigning email-addresses to the customer of their domain");
+	// addresses of subdomains remained with the previous customer when a domain was moved
+	$moved_stmt = Database::query("
+		SELECT COUNT(*) AS `cnt` FROM `" . TABLE_MAIL_VIRTUAL . "` v
+		JOIN `" . TABLE_PANEL_DOMAINS . "` d ON d.`id` = v.`domainid`
+		WHERE v.`customerid` <> d.`customerid`
+	");
+	$moved = $moved_stmt->fetch(\PDO::FETCH_ASSOC);
+	if ((int)$moved['cnt'] > 0) {
+		Database::query("
+			UPDATE `" . TABLE_MAIL_VIRTUAL . "` v
+			JOIN `" . TABLE_PANEL_DOMAINS . "` d ON d.`id` = v.`domainid`
+			SET v.`customerid` = d.`customerid`
+			WHERE v.`customerid` <> d.`customerid`
+		");
+		Database::query("
+			UPDATE `" . TABLE_MAIL_USERS . "` u
+			JOIN `" . TABLE_PANEL_DOMAINS . "` d ON d.`id` = u.`domainid`
+			SET u.`customerid` = d.`customerid`
+			WHERE u.`customerid` <> d.`customerid`
+		");
+		\Froxlor\User::updateCounters();
+		\Froxlor\Domain\Domain::removeInvalidAllowedSenders();
+		Update::lastStepStatus(1, 'corrected ' . (int)$moved['cnt'] . ' address(es)', 'These email-addresses belonged to a domain which was moved to another customer, they are now assigned to the customer of the domain.');
+	} else {
+		Update::lastStepStatus(0);
+	}
+
+	Update::showUpdateStep("Checking for email-addresses without a domain");
+	$orphaned = [];
+	$orphaned_stmt = Database::query("
+		SELECT v.`email_full`, c.`loginname` FROM `" . TABLE_MAIL_VIRTUAL . "` v
+		LEFT JOIN `" . TABLE_PANEL_DOMAINS . "` d ON d.`id` = v.`domainid`
+		LEFT JOIN `" . TABLE_PANEL_CUSTOMERS . "` c ON c.`customerid` = v.`customerid`
+		WHERE d.`id` IS NULL
+	");
+	while ($row = $orphaned_stmt->fetch(\PDO::FETCH_ASSOC)) {
+		$orphaned[] = $row['email_full'] . ' (customer ' . ($row['loginname'] ?? 'unknown') . ')';
+	}
+	if (!empty($orphaned)) {
+		Update::lastStepStatus(1, 'found ' . count($orphaned) . ' address(es)', 'The domain of the following email-addresses does not exist anymore, the addresses are still usable by the given customer. Please remove them if they are not needed: ' . implode(', ', $orphaned));
+	} else {
+		Update::lastStepStatus(0);
+	}
+
+	Froxlor::updateToDbVersion('202611281');
 }
