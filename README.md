@@ -18,7 +18,7 @@
 > [!IMPORTANT]
 > ## Looking for the stable version?
 >
-> The current stable release, **froxlor 2.3**, lives in the [`v2.3` branch](https://github.com/froxlor/froxlor/tree/v2.3)
+> The current stable release, **froxlor 2.3**, lives in the [`v2` branch](https://github.com/froxlor/froxlor/tree/v2)
 > of this repository. If you want to run froxlor on a real server, use that branch or one of its releases — **not** `main`.
 >
 > - Releases: [github.com/froxlor/froxlor/releases](https://github.com/froxlor/froxlor/releases) or on the
