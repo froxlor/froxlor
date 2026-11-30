@@ -379,7 +379,13 @@ pm.max_children = 1
 		if (!is_dir($tmpdir) && $createifnotexists) {
 			FileDir::safe_exec('mkdir -p ' . escapeshellarg($tmpdir));
 			FileDir::safe_exec('chown -R ' . $this->domain['guid'] . ':' . $this->domain['guid'] . ' ' . escapeshellarg($tmpdir));
-			FileDir::safe_exec('chmod 0750 ' . escapeshellarg($tmpdir));
+		}
+
+		// only the user itself needs access: the names of the session-files in there are the
+		// session-ids, the webserver (member of the group) must not be able to list them
+		clearstatcache(true);
+		if ($createifnotexists && is_dir($tmpdir) && !is_link(rtrim($tmpdir, '/')) && (fileperms($tmpdir) & 0777) != 0700) {
+			FileDir::safe_exec('chmod 0700 ' . escapeshellarg($tmpdir));
 		}
 
 		return $tmpdir;
