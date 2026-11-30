@@ -838,7 +838,8 @@ class Nginx extends HttpConfigBase
 			// outside of it (see Domains::add()/update()), which is a trusted, admin-only
 			// escape hatch with no customer-writable containment to protect
 			$customerroot_prefix = rtrim(preg_replace('#/+#', '/', $domain['customerroot']), '/') . '/';
-			if (substr(preg_replace('#/+#', '/', $domain['documentroot']), 0, strlen($customerroot_prefix)) == $customerroot_prefix) {
+			$within_customerroot = substr(preg_replace('#/+#', '/', $domain['documentroot']), 0, strlen($customerroot_prefix)) == $customerroot_prefix;
+			if ($within_customerroot) {
 				try {
 					$safe_documentroot = FileDir::makeCorrectDir($domain['documentroot'], $domain['customerroot']);
 				} catch (Exception $e) {
@@ -849,6 +850,12 @@ class Nginx extends HttpConfigBase
 				$safe_documentroot = FileDir::makeCorrectDir($domain['documentroot']);
 			}
 			$webroot_text .= "\t" . 'root     ' . $safe_documentroot . ';' . "\n";
+			if ($within_customerroot) {
+				// the webserver has read-access to the files of all customers, a symlink
+				// in the customer's folder must not make it deliver files of someone else
+				$webroot_text .= "\t" . 'disable_symlinks if_not_owner from=' . rtrim(FileDir::makeCorrectDir($domain['customerroot']), '/') . ';' . "\n";
+				$this->warnIfAcmeChallengeUsesForeignSymlink();
+			}
 			$this->deactivated = false;
 		}
 
@@ -876,6 +883,36 @@ class Nginx extends HttpConfigBase
 		}
 
 		return $webroot_text;
+	}
+
+	/**
+	 * 'disable_symlinks if_not_owner' of the vhost is also in effect for the ACME challenge alias
+	 * (unless switched off in the acme-config, which is the case for new installations): if
+	 * the challenge path is reached via a symlink which belongs to another user than its
+	 * target, the challenge cannot be delivered - let the admin know
+	 */
+	private function warnIfAcmeChallengeUsesForeignSymlink(): void
+	{
+		static $checked = false;
+		if ($checked || Settings::Get('system.leenabled') != '1') {
+			return;
+		}
+		$checked = true;
+		$acmeconf = (string)@file_get_contents((string)Settings::Get('system.letsencryptacmeconf'));
+		if (strpos($acmeconf, 'disable_symlinks') !== false) {
+			return;
+		}
+		$check_path = '';
+		foreach (explode('/', trim(Settings::Get('system.letsencryptchallengepath') . '/.well-known/acme-challenge', '/')) as $part) {
+			$check_path .= '/' . $part;
+			if (is_link($check_path)) {
+				$link = @lstat($check_path);
+				$target = @stat($check_path);
+				if ($link !== false && $target !== false && $link['uid'] != $target['uid']) {
+					FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'nginx: the ACME challenge path uses the symlink "' . $check_path . '" which belongs to another user than its target, challenges will be denied. Please add "disable_symlinks off;" to the location in "' . Settings::Get('system.letsencryptacmeconf') . '"');
+				}
+			}
+		}
 	}
 
 	protected function mergeVhostCustom($vhost_frx, $vhost_usr)
@@ -1307,6 +1344,7 @@ class Nginx extends HttpConfigBase
 		if ($statTool == 'awstats') {
 			$stats_text .= "\t" . 'location ~ ^/awstats-icon/(.*)$ {' . "\n";
 			$stats_text .= "\t\t" . 'alias ' . FileDir::makeCorrectDir(Settings::Get('system.awstats_icons')) . '$1;' . "\n";
+			$stats_text .= "\t\t" . 'disable_symlinks off;' . "\n";
 			$stats_text .= "\t" . '}' . "\n\n";
 		}
 

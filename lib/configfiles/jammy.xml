@@ -237,6 +237,7 @@ fastcgi_param  HTTP_HOST          $host;
 						<content><![CDATA[
 location /.well-known/acme-challenge {
 	alias {{settings.system.letsencryptchallengepath}}/.well-known/acme-challenge;
+	disable_symlinks off;
 
 	location ~ /.well-known/acme-challenge/(.*) {
 		default_type text/plain;
