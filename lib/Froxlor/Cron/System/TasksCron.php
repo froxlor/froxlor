@@ -333,6 +333,21 @@ class TasksCron extends FroxlorCron
 					FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_NOTICE, 'Running: rm -rf ' . FileDir::makeCorrectFile($logsdir));
 					FileDir::safe_exec('rm -f ' . FileDir::makeCorrectFile($logsdir));
 				}
+
+				// data of the statistics-tools (kept outside of the customer's folder)
+				$statsdir = FileDir::makeCorrectDir(Settings::Get('system.logfiles_directory') . '/.froxlor-stats/');
+				if (preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_.\-]*$/', $row['data']['loginname'])) {
+					foreach (['goaccess', 'webalizer'] as $statstool) {
+						$statsdirs = array_merge(
+							glob($statsdir . $statstool . '/' . $row['data']['loginname'], GLOB_ONLYDIR) ?: [],
+							glob($statsdir . $statstool . '/' . $row['data']['loginname'] . '-*', GLOB_ONLYDIR) ?: []
+						);
+						foreach ($statsdirs as $dir) {
+							FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_NOTICE, 'Running: rm -rf ' . escapeshellarg($dir));
+							FileDir::safe_exec('rm -rf ' . escapeshellarg($dir));
+						}
+					}
+				}
 			}
 		}
 	}

@@ -25,6 +25,7 @@
 
 namespace Froxlor\Http;
 
+use Froxlor\Cron\Traffic\TrafficCron;
 use Froxlor\FileDir;
 use Froxlor\Froxlor;
 use Froxlor\Settings;
@@ -90,7 +91,9 @@ class Statistics
 			FileDir::makeCorrectFile($logFile),
 			$siteDomain,
 			$hostAliases,
-			$awstats_dir,
+			// awstats runs as root and follows symlinks, its data must not be
+			// kept in a folder the customer has write-access to
+			TrafficCron::getStatsStateDir('awstats', $siteDomain),
 			FileDir::makeCorrectDir(Settings::Get('system.awstats_conf')),
 			$logformat
 		];

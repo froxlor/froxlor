@@ -34,6 +34,136 @@ use RecursiveCallbackFilterIterator;
 class FileDir
 {
 	/**
+	 * Runs the given callback with the effective user/group of a (customer-)user if we are root.
+	 * To be used whenever something has to be written into a directory the customer has
+	 * write-access to: whatever the customer places there (symlinks, swapped folders), it
+	 * cannot be used to get more access than the customer itself already has.
+	 *
+	 * @param int $uid
+	 * @param int $gid
+	 * @param callable $callback
+	 *
+	 * @return mixed result of the callback
+	 * @throws Exception
+	 */
+	public static function runAsUser(int $uid, int $gid, callable $callback)
+	{
+		$switch_user = function_exists('posix_geteuid') && posix_geteuid() === 0 && $uid > 0 && $gid > 0;
+		$switch_groups = false;
+		if ($switch_user) {
+			// also drop the supplementary groups of root if both users are known to the system
+			$user = posix_getpwuid($uid);
+			$root = posix_getpwuid(0);
+			$switch_groups = !empty($user['name']) && !empty($root['name']) && posix_initgroups($user['name'], $gid);
+			if (!posix_setegid($gid) || !posix_seteuid($uid)) {
+				posix_seteuid(0);
+				posix_setegid(0);
+				if ($switch_groups) {
+					posix_initgroups($root['name'], 0);
+				}
+				throw new Exception("Unable to switch to user " . $uid . ":" . $gid);
+			}
+		}
+		try {
+			return $callback();
+		} finally {
+			if ($switch_user) {
+				posix_seteuid(0);
+				posix_setegid(0);
+				if ($switch_groups) {
+					posix_initgroups($root['name'], 0);
+				}
+				clearstatcache(true);
+			}
+		}
+	}
+
+	/**
+	 * Copies a file into a directory the given (customer-)user has write-access to. The copy
+	 * is written with the rights of that user to a new temporary file which then replaces the
+	 * destination, so a symlink as destination gets replaced and is never followed.
+	 *
+	 * @param string $source file readable by the current user
+	 * @param string $destination
+	 * @param int $uid
+	 * @param int $gid
+	 *
+	 * @return bool
+	 */
+	public static function publishFile(string $source, string $destination, int $uid, int $gid): bool
+	{
+		$in = @fopen($source, 'rb');
+		if ($in === false) {
+			return false;
+		}
+		try {
+			return (bool)self::runAsUser($uid, $gid, function () use ($in, $destination) {
+				$tmpfile = dirname($destination) . '/.' . basename($destination) . '.' . bin2hex(random_bytes(8));
+				// x = O_EXCL, fails if anything (including a symlink) exists with that name
+				$out = @fopen($tmpfile, 'xb');
+				if ($out === false) {
+					return false;
+				}
+				$copied = stream_copy_to_stream($in, $out);
+				fclose($out);
+				// rename() replaces a symlink instead of following it
+				if ($copied === false || !@rename($tmpfile, $destination)) {
+					@unlink($tmpfile);
+					return false;
+				}
+				return true;
+			});
+		} catch (Exception $e) {
+			return false;
+		} finally {
+			fclose($in);
+		}
+	}
+
+	/**
+	 * Copies all regular files of a directory (recursively) into a directory the given
+	 * (customer-)user has write-access to, see publishFile()
+	 *
+	 * @param string $sourcedir
+	 * @param string $destinationdir
+	 * @param int $uid
+	 * @param int $gid
+	 * @param int $modified_since only files changed at or after this timestamp
+	 * @param callable|null $filter gets the filename, return false to skip it
+	 *
+	 * @return void
+	 */
+	public static function publishDir(string $sourcedir, string $destinationdir, int $uid, int $gid, int $modified_since = 0, ?callable $filter = null): void
+	{
+		$sourcedir = rtrim($sourcedir, '/');
+		$destinationdir = rtrim($destinationdir, '/');
+		$entries = @scandir($sourcedir);
+		if ($entries === false) {
+			return;
+		}
+		try {
+			self::runAsUser($uid, $gid, function () use ($destinationdir) {
+				if (!is_dir($destinationdir)) {
+					@mkdir($destinationdir, 0755, true);
+				}
+			});
+		} catch (Exception $e) {
+			return;
+		}
+		foreach ($entries as $entry) {
+			$source = $sourcedir . '/' . $entry;
+			if ($entry == '.' || $entry == '..' || is_link($source)) {
+				continue;
+			}
+			if (is_dir($source)) {
+				self::publishDir($source, $destinationdir . '/' . $entry, $uid, $gid, $modified_since, $filter);
+			} elseif (is_file($source) && filemtime($source) >= $modified_since && ($filter === null || $filter($entry) !== false)) {
+				self::publishFile($source, $destinationdir . '/' . $entry, $uid, $gid);
+			}
+		}
+	}
+
+	/**
 	 * Creates a directory below a users homedir and sets all directories,
 	 * which had to be created below with correct Owner/Group
 	 * (Copied from cron_tasks.php:rev1189 as we'll need this more often in future)

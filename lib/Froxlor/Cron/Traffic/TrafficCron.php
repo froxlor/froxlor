@@ -190,9 +190,9 @@ class TrafficCron extends FroxlorCron
 					if ($statsTool != 'awstats') {
 						foreach ($speciallogfile_domainlist[$row['customerid']] as $domainid => $domain) {
 							if ($statsTool == 'goaccess') {
-								$httptraffic += floatval(self::callGoaccessGetTraffic($row['customerid'], $row['loginname'] . '-' . $domain, $row['documentroot'] . '/goaccess/' . $domain . '/', $domain, ['month' => $current_month_short, 'year' => $current_year], $current_stamp, $row['documentroot']));
+								$httptraffic += floatval(self::callGoaccessGetTraffic($row['customerid'], $row['loginname'] . '-' . $domain, $row['documentroot'] . '/goaccess/' . $domain . '/', $domain, ['month' => $current_month_short, 'year' => $current_year], $current_stamp, $row['documentroot'], (int)$row['guid']));
 							} else {
-								$httptraffic += floatval(self::callWebalizerGetTraffic($row['loginname'] . '-' . $domain, $row['documentroot'] . '/webalizer/' . $domain . '/', $domain, $domainlist[$row['customerid']], $row['documentroot']));
+								$httptraffic += floatval(self::callWebalizerGetTraffic($row['loginname'] . '-' . $domain, $row['documentroot'] . '/webalizer/' . $domain . '/', $domain, $domainlist[$row['customerid']], $row['documentroot'], (int)$row['guid']));
 							}
 							// kind of a keep-alive-call as this unsets the link which leads to a new connection to the database
 							Database::needRoot();
@@ -207,11 +207,11 @@ class TrafficCron extends FroxlorCron
 				// will iterate through all customer-domains and the awstats-configs
 				// know the logfile-name, #246
 				if ($statsTool == 'awstats') {
-					$httptraffic += floatval(self::callAwstatsGetTraffic($row['customerid'], $row['documentroot'] . '/awstats/', $domainlist[$row['customerid']], $current_stamp, $row['documentroot']));
+					$httptraffic += floatval(self::callAwstatsGetTraffic($row['customerid'], $row['documentroot'] . '/awstats/', $domainlist[$row['customerid']], $current_stamp, $row['documentroot'], (int)$row['guid']));
 				} elseif ($statsTool == 'goaccess') {
-					$httptraffic += floatval(self::callGoaccessGetTraffic($row['customerid'], $row['loginname'], $row['documentroot'] . '/goaccess/', $caption, ['month' => $current_month_short, 'year' => $current_year], $current_stamp, $row['documentroot']));
+					$httptraffic += floatval(self::callGoaccessGetTraffic($row['customerid'], $row['loginname'], $row['documentroot'] . '/goaccess/', $caption, ['month' => $current_month_short, 'year' => $current_year], $current_stamp, $row['documentroot'], (int)$row['guid']));
 				} else {
-					$httptraffic += floatval(self::callWebalizerGetTraffic($row['loginname'], $row['documentroot'] . '/webalizer/', $caption, $domainlist[$row['customerid']], $row['documentroot']));
+					$httptraffic += floatval(self::callWebalizerGetTraffic($row['loginname'], $row['documentroot'] . '/webalizer/', $caption, $domainlist[$row['customerid']], $row['documentroot'], (int)$row['guid']));
 				}
 				// kind of a keep-alive-call as this unsets the link which leads to a new connection to the database
 				Database::needRoot();
@@ -601,13 +601,15 @@ class TrafficCron extends FroxlorCron
 	 * @param array $monthyear_arr
 	 * @param int $current_stamp
 	 * @param string $fixed_homedir customer homedir, to re-validate $outputdir is still contained in it
+	 * @param int $guid uid/gid of the customer, the report is written with its rights
 	 *
 	 * @return int Used traffic
 	 */
-	private static function callGoaccessGetTraffic($customerid, $logfile, $outputdir, $caption, array $monthyear_arr = [], int $current_stamp = 0, string $fixed_homedir = '')
+	private static function callGoaccessGetTraffic($customerid, $logfile, $outputdir, $caption, array $monthyear_arr = [], int $current_stamp = 0, string $fixed_homedir = '', int $guid = 0)
 	{
 		$returnval = 0;
 
+		$statsname = $logfile;
 		$logfile = FileDir::makeCorrectFile(Settings::Get('system.logfiles_directory') . $logfile . '-access.log');
 		if (file_exists($logfile)) {
 			// re-validate: the customer-controlled 'goaccess' folder inside the documentroot
@@ -620,12 +622,25 @@ class TrafficCron extends FroxlorCron
 				return $returnval;
 			}
 			if (!file_exists($outputdir)) {
-				FileDir::safe_exec('mkdir -p ' . escapeshellarg($outputdir));
+				// with the rights of the customer, never as root
+				FileDir::runAsUser($guid, $guid, function () use ($outputdir) {
+					@mkdir($outputdir, 0755, true);
+				});
 			}
 
-			if (file_exists($outputdir . '.tmp.json')) {
-				@unlink($outputdir . '.tmp.json');
+			// goaccess runs as root and follows symlinks for everything it writes, so it must
+			// only ever work in a directory the customer has no access to. The report gets
+			// copied to the customer's folder afterwards with the rights of the customer.
+			try {
+				$statedir = self::getStatsStateDir('goaccess', $statsname);
+			} catch (Exception $e) {
+				FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'traffic::goaccess: ' . $e->getMessage());
+				return $returnval;
 			}
+			// take over the database of previous versions which was kept in the customer's folder
+			self::migrateStatsState($statedir, $outputdir, '/\.(db|tcb)$/', $guid);
+
+			@unlink($statedir . '.tmp.json');
 
 			// goaccess <1.4
 			$keep_params = '--keep-db-files --load-from-disk';
@@ -640,15 +655,19 @@ class TrafficCron extends FroxlorCron
 			$format = (Settings::Get('system.logfiles_type') == '2' && Settings::Get('system.webserver') == 'apache2') ? 'VCOMBINED' : 'COMBINED';
 			$monthyear = $monthyear_arr['month'] . '/' . $monthyear_arr['year'];
 			$return_value = false;
-			FileDir::safe_exec("grep '" . $monthyear . "' " . escapeshellarg($logfile) . " | goaccess " . $keep_params . " --db-path=" . escapeshellarg($outputdir) . " -o " . escapeshellarg($outputdir . '.tmp.json') . " -o " . escapeshellarg($outputdir . 'index.html') . " --html-report-title=" . escapeshellarg($caption) . " --log-format=" . $format . " --no-parsing-spinner --no-progress - ", $return_value, ['|']);
+			FileDir::safe_exec("grep '" . $monthyear . "' " . escapeshellarg($logfile) . " | goaccess " . $keep_params . " --db-path=" . escapeshellarg($statedir) . " -o " . escapeshellarg($statedir . '.tmp.json') . " -o " . escapeshellarg($statedir . 'index.html') . " --html-report-title=" . escapeshellarg($caption) . " --log-format=" . $format . " --no-parsing-spinner --no-progress - ", $return_value, ['|']);
 
-			if (file_exists($outputdir . '.tmp.json')) {
+			if (file_exists($statedir . '.tmp.json')) {
 				// need jq here because of potentially LARGE json files
-				$returnval = FileDir::safe_exec("jq -c '.general.bandwidth' " . escapeshellarg($outputdir . '.tmp.json'));
+				$returnval = FileDir::safe_exec("jq -c '.general.bandwidth' " . escapeshellarg($statedir . '.tmp.json'));
 				$returnval = array_shift($returnval);
 				// return KB as the others two do
 				$returnval = floatval($returnval / 1024);
-				@unlink($outputdir . '.tmp.json');
+				@unlink($statedir . '.tmp.json');
+			}
+
+			if (file_exists($statedir . 'index.html') && !FileDir::publishFile($statedir . 'index.html', $outputdir . 'index.html', $guid, $guid)) {
+				FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'traffic::goaccess: could not write report to "' . $outputdir . '"');
 			}
 		}
 
@@ -681,6 +700,91 @@ class TrafficCron extends FroxlorCron
 	}
 
 	/**
+	 * Returns (and creates) a directory only root has access to, in which a statistics-tool
+	 * keeps its data and writes its output. These tools run as root and follow symlinks,
+	 * hence they must not work in a folder the customer has write-access to.
+	 *
+	 * @param string $tool
+	 * @param string $name name of the logfile the statistics are created from
+	 *
+	 * @return string
+	 * @throws Exception
+	 */
+	public static function getStatsStateDir(string $tool, string $name): string
+	{
+		$basedir = FileDir::makeCorrectDir(Settings::Get('system.logfiles_directory') . '/.froxlor-stats/');
+		$statedir = FileDir::makeCorrectDir($basedir . '/' . $tool . '/' . $name);
+		if (!is_dir($statedir) && !@mkdir($statedir, 0700, true)) {
+			throw new Exception('Unable to create directory "' . $statedir . '"');
+		}
+		clearstatcache(true);
+		foreach ([$basedir, $statedir] as $dir) {
+			// has to be a real directory which belongs to the user running the cronjob (root)
+			if (is_link(rtrim($dir, '/')) || !is_dir($dir) || (function_exists('posix_geteuid') && fileowner($dir) !== posix_geteuid())) {
+				throw new Exception('Directory "' . $dir . '" is not safe to use');
+			}
+			@chmod($dir, 0700);
+		}
+		return $statedir;
+	}
+
+	/**
+	 * Moves the data-files a statistics-tool kept in the customer's folder (prior to 2.3.19)
+	 * to the given state-directory. Only done once.
+	 *
+	 * @param string $statedir
+	 * @param string $outputdir already validated folder of the customer
+	 * @param string $pattern regular expression for the names of the data-files
+	 * @param int $guid uid/gid of the customer, the files are read with its rights
+	 *
+	 * @return void
+	 */
+	private static function migrateStatsState(string $statedir, string $outputdir, string $pattern, int $guid): void
+	{
+		$marker = $statedir . '.migrated';
+		if (file_exists($marker)) {
+			return;
+		}
+		touch($marker);
+		$entries = @scandir($outputdir);
+		if ($entries === false) {
+			return;
+		}
+		foreach ($entries as $entry) {
+			if (!preg_match($pattern, $entry)) {
+				continue;
+			}
+			$file = $outputdir . $entry;
+			try {
+				// read with the rights of the customer, a link to a file the customer itself
+				// has no access to gives nothing
+				$in = FileDir::runAsUser($guid, $guid, function () use ($file) {
+					if (is_link($file) || !is_file($file)) {
+						return false;
+					}
+					$handle = @fopen($file, 'rb');
+					if ($handle !== false) {
+						@unlink($file);
+					}
+					return $handle;
+				});
+			} catch (Exception $e) {
+				$in = false;
+			}
+			if ($in === false) {
+				continue;
+			}
+			// x = O_EXCL: creates a new file, nothing in the state-directory can ever be a link
+			$out = @fopen($statedir . $entry, 'xb');
+			if ($out !== false) {
+				stream_copy_to_stream($in, $out);
+				fclose($out);
+			}
+			fclose($in);
+		}
+	}
+
+	/**
 	 * Function which make webalizer statistics and returns used traffic since last run
 	 *
 	 * @param string $logfile Name of logfile
@@ -688,13 +792,15 @@ class TrafficCron extends FroxlorCron
 	 * @param string $caption Caption for webalizer output
 	 * @param array $usersdomainlist
 	 * @param string $fixed_homedir customer homedir, to re-validate $outputdir is still contained in it
+	 * @param int $guid uid/gid of the customer, the reports are written with its rights
 	 *
 	 * @return float Used traffic
 	 */
-	private static function callWebalizerGetTraffic($logfile, $outputdir, $caption, array $usersdomainlist = [], string $fixed_homedir = '')
+	private static function callWebalizerGetTraffic($logfile, $outputdir, $caption, array $usersdomainlist = [], string $fixed_homedir = '', int $guid = 0)
 	{
 		$returnval = 0;
 
+		$statsname = $logfile;
 		$logfile = FileDir::makeCorrectFile(Settings::Get('system.logfiles_directory') . $logfile . '-access.log');
 		if (file_exists($logfile)) {
 			$domainargs = '';
@@ -713,15 +819,28 @@ class TrafficCron extends FroxlorCron
 				return $returnval;
 			}
 			if (!file_exists($outputdir)) {
-				FileDir::safe_exec('mkdir -p ' . escapeshellarg($outputdir));
+				// with the rights of the customer, never as root
+				FileDir::runAsUser($guid, $guid, function () use ($outputdir) {
+					@mkdir($outputdir, 0755, true);
+				});
 			}
 
-			if (file_exists($outputdir . 'webalizer.hist.1')) {
-				@unlink($outputdir . 'webalizer.hist.1');
+			// webalizer runs as root and follows symlinks for everything it writes, so it must
+			// only ever work in a directory the customer has no access to. The reports get
+			// copied to the customer's folder afterwards with the rights of the customer.
+			try {
+				$statedir = self::getStatsStateDir('webalizer', $statsname);
+			} catch (Exception $e) {
+				FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'traffic::webalizer: ' . $e->getMessage());
+				return $returnval;
 			}
+			// take over the history of previous versions which was kept in the customer's folder
+			self::migrateStatsState($statedir, $outputdir, '/^webalizer\.(hist|current)$/', $guid);
+			$run_started = time();
 
-			if (file_exists($outputdir . 'webalizer.hist') && !file_exists($outputdir . 'webalizer.hist.1')) {
-				FileDir::safe_exec('cp ' . escapeshellarg($outputdir . 'webalizer.hist') . ' ' . escapeshellarg($outputdir . 'webalizer.hist.1'));
+			@unlink($statedir . 'webalizer.hist.1');
+			if (file_exists($statedir . 'webalizer.hist')) {
+				@copy($statedir . 'webalizer.hist', $statedir . 'webalizer.hist.1');
 			}
 
 			$verbosity = '';
@@ -739,7 +858,11 @@ class TrafficCron extends FroxlorCron
 			}
 
 			FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_INFO, "Running webalizer for domain '" . $caption . "'");
-			FileDir::safe_exec($we . ' ' . $verbosity . ' -p -o ' . escapeshellarg($outputdir) . ' -n ' . escapeshellarg($caption) . $domainargs . ' ' . escapeshellarg($logfile));
+			FileDir::safe_exec($we . ' ' . $verbosity . ' -p -o ' . escapeshellarg($statedir) . ' -n ' . escapeshellarg($caption) . $domainargs . ' ' . escapeshellarg($logfile));
+
+			FileDir::publishDir($statedir, $outputdir, $guid, $guid, $run_started, function ($filename) {
+				return (bool)preg_match('/\.(html|png)$/', $filename);
+			});
 
 			/**
 			 * Format of webalizer.hist-files:
@@ -748,7 +871,7 @@ class TrafficCron extends FroxlorCron
 			 * KB: $webalizer_hist_row['5']
 			 */
 			$httptraffic = [];
-			$webalizer_hist = @file_get_contents($outputdir . 'webalizer.hist');
+			$webalizer_hist = @file_get_contents($statedir . 'webalizer.hist');
 			FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_INFO, "Gathering traffic information from '" . $webalizer_hist . "'");
 
 			$webalizer_hist_rows = explode("\n", $webalizer_hist);
@@ -772,7 +895,7 @@ class TrafficCron extends FroxlorCron
 
 			reset($httptraffic);
 			$httptrafficlast = [];
-			$webalizer_lasthist = @file_get_contents($outputdir . 'webalizer.hist.1');
+			$webalizer_lasthist = @file_get_contents($statedir . 'webalizer.hist.1');
 			FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_INFO, "Gathering traffic information from '" . $webalizer_lasthist . "'");
 
 			$webalizer_lasthist_rows = explode("\n", $webalizer_lasthist);
@@ -809,7 +932,7 @@ class TrafficCron extends FroxlorCron
 		return floatval($returnval);
 	}
 
-	private static function callAwstatsGetTraffic($customerid, $outputdir, $usersdomainlist, $current_stamp, string $fixed_homedir = '')
+	private static function callAwstatsGetTraffic($customerid, $outputdir, $usersdomainlist, $current_stamp, string $fixed_homedir = '', int $guid = 0)
 	{
 		$returnval = 0;
 
@@ -817,7 +940,7 @@ class TrafficCron extends FroxlorCron
 			// as we check for the config-model awstats will only parse
 			// 'real' domains and no subdomains which are aliases in the
 			// model-config-file.
-			$returnval += self::awstatsDoSingleDomain($singledomain, $outputdir, $current_stamp, $fixed_homedir);
+			$returnval += self::awstatsDoSingleDomain($singledomain, $outputdir, $current_stamp, $fixed_homedir, $guid);
 			// kind of a keep-alive-call as this unsets the link which leads to a new connection to the database
 			Database::needRoot();
 		}
@@ -855,7 +978,7 @@ class TrafficCron extends FroxlorCron
 		return floatval($returnval);
 	}
 
-	private static function awstatsDoSingleDomain($domain, $outputdir, $current_stamp, string $fixed_homedir = '')
+	private static function awstatsDoSingleDomain($domain, $outputdir, $current_stamp, string $fixed_homedir = '', int $guid = 0)
 	{
 		$returnval = 0;
 
@@ -873,8 +996,32 @@ class TrafficCron extends FroxlorCron
 				return $returnval;
 			}
 
-			if (!is_dir($staticOutputdir)) {
-				FileDir::safe_exec('mkdir -p ' . escapeshellarg($staticOutputdir));
+			// awstats runs as root and follows symlinks for everything it writes, so it must
+			// only ever work in a directory the customer has no access to. The reports get
+			// copied to the customer's folder afterwards with the rights of the customer.
+			try {
+				$statedir = self::getStatsStateDir('awstats', $domain);
+			} catch (Exception $e) {
+				FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'traffic::awstats: ' . $e->getMessage());
+				return $returnval;
+			}
+			// a config which was not (yet) generated by this version or was customized keeps
+			// its data elsewhere, most likely in the customer's folder
+			$dirdata = '';
+			if (preg_match('/^\s*DirData\s*=\s*"?([^"\r\n]*)"?/m', (string)@file_get_contents($domainconfig), $dirdata_match)) {
+				$dirdata = trim($dirdata_match[1]);
+			}
+			if ($dirdata == '' || FileDir::makeCorrectDir($dirdata) != $statedir) {
+				FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'traffic::awstats: skipping domain "' . $domain . '", DirData in "' . $domainconfig . '" has to be "' . $statedir . '"');
+				return $returnval;
+			}
+			// take over the data of previous versions which was kept in the customer's folder
+			self::migrateStatsState($statedir, $outputdir, '/^awstats[0-9]{6}\..+\.txt$/', $guid);
+			$run_started = time();
+			$month_dir = date('Y') . '-' . date('m');
+			$staticStatedir = FileDir::makeCorrectDir($statedir . '/' . $month_dir);
+			if (!is_dir($staticStatedir)) {
+				@mkdir($staticStatedir, 0700);
 			}
 
 			// check for correct path of awstats_buildstaticpages.pl
@@ -888,28 +1035,30 @@ class TrafficCron extends FroxlorCron
 			}
 
 			FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_INFO, "Running awstats_buildstaticpages.pl for domain '" . $domain . "' (Output: '" . $staticOutputdir . "')");
-			FileDir::safe_exec($awbsp . ' -awstatsprog=' . escapeshellarg($awprog) . ' -update -month=' . date('m', $current_stamp) . ' -year=' . date('Y', $current_stamp) . ' -config=' . escapeshellarg($domain) . ' -dir=' . escapeshellarg($staticOutputdir));
+			FileDir::safe_exec($awbsp . ' -awstatsprog=' . escapeshellarg($awprog) . ' -update -month=' . date('m', $current_stamp) . ' -year=' . date('Y', $current_stamp) . ' -config=' . escapeshellarg($domain) . ' -dir=' . escapeshellarg($staticStatedir));
 
-			// update our awstats index files
-			self::awstatsGenerateIndex($domain, $outputdir, $fixed_homedir);
+			FileDir::publishDir($staticStatedir, $staticOutputdir, $guid, $guid, $run_started, function ($filename) {
+				return substr($filename, -5) == '.html';
+			});
 
-			// the default selection is 'current',
-			// so link the latest dir to it
 			try {
-				$new_current = FileDir::makeCorrectFile($outputdir . '/current', $fixed_homedir);
+				// update our awstats index files
+				self::awstatsGenerateIndex($domain, $outputdir, $fixed_homedir, $statedir, $guid);
+
+				FileDir::runAsUser($guid, $guid, function () use ($outputdir, $month_dir) {
+					// the default selection is 'current', so link the latest dir to it
+					$new_current = rtrim($outputdir, '/') . '/current';
+					if (is_link($new_current) || is_file($new_current)) {
+						@unlink($new_current);
+					}
+					@symlink($month_dir, $new_current);
+				});
 			} catch (Exception $e) {
 				FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'traffic::awstats: outputdir for domain "' . $domain . '" is unsafe, skipping: ' . $e->getMessage());
-				return $returnval;
 			}
-			FileDir::safe_exec('ln -fTs ' . escapeshellarg($staticOutputdir) . ' ' . escapeshellarg($new_current));
 
 			// statistics file looks like: 'awstats[month][year].[domain].txt'
-			try {
-				$file = FileDir::makeCorrectFile($outputdir . '/awstats' . date('mY', time()) . '.' . $domain . '.txt', $fixed_homedir);
-			} catch (Exception $e) {
-				FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'traffic::awstats: outputdir for domain "' . $domain . '" is unsafe, skipping: ' . $e->getMessage());
-				return $returnval;
-			}
+			$file = FileDir::makeCorrectFile($statedir . '/awstats' . date('mY', time()) . '.' . $domain . '.txt');
 			FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_INFO, "Gathering traffic information from '" . $file . "'");
 
 			if (file_exists($file)) {
@@ -945,7 +1094,7 @@ class TrafficCron extends FroxlorCron
 		return $returnval;
 	}
 
-	private static function awstatsGenerateIndex($domain, $outputdir, string $fixed_homedir = '')
+	private static function awstatsGenerateIndex($domain, $outputdir, string $fixed_homedir = '', string $statedir = '', int $guid = 0)
 	{
 		// Generation header
 		$header = "<!-- GENERATED BY FROXLOR -->\n";
@@ -980,51 +1129,20 @@ class TrafficCron extends FroxlorCron
 		$nav_file = Froxlor::getInstallDir() . '/templates/misc/awstats/nav.html';
 		$nav_file = FileDir::makeCorrectFile($nav_file);
 
-		// re-validate: the customer-controlled 'awstats' folder inside the documentroot could
-		// have been swapped for a symlink since it was last checked - the unlink()/fopen('w')
-		// below would otherwise follow it and act as root outside the customer's homedir
-		try {
-			$index_html = FileDir::makeCorrectFile($outputdir . '/' . 'index.html', $fixed_homedir);
-			$nav_html = FileDir::makeCorrectFile($outputdir . '/' . 'nav.html', $fixed_homedir);
-		} catch (Exception $e) {
-			FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'traffic::awstats-index: outputdir "' . $outputdir . '" is unsafe, skipping: ' . $e->getMessage());
-			return;
-		}
-
-		// Write the index file
-		// 'index.html' used to be a symlink (ignore errors in case this is the first run and no index.html exists yet)
-		@unlink($index_html);
-
-		$awstats_index_file = fopen($index_html, 'w');
-		$awstats_index_tpl = fopen($index_file, 'r');
-
-		// Write the header
-		fwrite($awstats_index_file, $header);
-
-		// Write the configuration file
-		while (($line = fgets($awstats_index_tpl, 4096)) !== false) {
-			if (!preg_match('/^#/', $line) && trim($line) != '') {
-				fwrite($awstats_index_file, preg_replace($regex, $replace, $line));
+		// the files are created in the state-directory of the domain and get copied
+		// to the customer's folder with the rights of the customer
+		foreach (['index.html' => $index_file, 'nav.html' => $nav_file] as $target => $template) {
+			$content = $header;
+			foreach (file($template) as $line) {
+				if (!preg_match('/^#/', $line) && trim($line) != '') {
+					$content .= preg_replace($regex, $replace, $line);
+				}
 			}
+			$statefile = FileDir::makeCorrectFile($statedir . '/' . $target);
+			@unlink($statefile);
+			file_put_contents($statefile, $content);
+			FileDir::publishFile($statefile, rtrim($outputdir, '/') . '/' . $target, $guid, $guid);
 		}
-		fclose($awstats_index_file);
-		fclose($awstats_index_tpl);
-
-		// Write the nav file
-		$awstats_nav_file = fopen($nav_html, 'w');
-		$awstats_nav_tpl = fopen($nav_file, 'r');
-
-		// Write the header
-		fwrite($awstats_nav_file, $header);
-
-		// Write the configuration file
-		while (($line = fgets($awstats_nav_tpl, 4096)) !== false) {
-			if (!preg_match('/^#/', $line) && trim($line) != '') {
-				fwrite($awstats_nav_file, preg_replace($regex, $replace, $line));
-			}
-		}
-		fclose($awstats_nav_file);
-		fclose($awstats_nav_tpl);
 
 		return;
 	}

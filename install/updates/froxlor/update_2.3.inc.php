@@ -490,3 +490,13 @@ if (Froxlor::isDatabaseVersion('202611280')) {
 
 	Froxlor::updateToDbVersion('202611281');
 }
+
+if (Froxlor::isDatabaseVersion('202611281')) {
+	Update::showUpdateStep("Securing data of statistics-tools and php session-directories", true);
+	// the webserver-configs get rebuilt: php tmp-/session-directories are only accessible
+	// for their user afterwards and awstats keeps its data outside of the customer folders
+	\Froxlor\System\Cronjob::inserttask(\Froxlor\Cron\TaskId::REBUILD_VHOST);
+	Update::lastStepStatus(0);
+
+	Froxlor::updateToDbVersion('202611300');
+}

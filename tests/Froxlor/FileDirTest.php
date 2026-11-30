@@ -457,4 +457,84 @@ class FileDirTest extends TestCase
 		$this->expectException(Exception::class);
 		FileDir::makeCorrectDir($this->workdir . 'my dir/', $this->workdir);
 	}
+
+	/**
+	 * GHSA-w97r-9wqf-797r: whatever is written into a folder of the customer must not
+	 * follow a symlink the customer placed there
+	 */
+	public function testPublishFileReplacesSymlinkInsteadOfFollowingIt()
+	{
+		$uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+		$source = $this->outsidedir . 'report.html';
+		file_put_contents($source, 'REPORT');
+		$target = $this->outsidedir . 'target.php';
+		file_put_contents($target, 'KEEP');
+
+		// link to an existing file
+		symlink($target, $this->workdir . 'index.html');
+		$this->assertTrue(FileDir::publishFile($source, $this->workdir . 'index.html', $uid, $uid));
+		$this->assertFalse(is_link($this->workdir . 'index.html'));
+		$this->assertEquals('REPORT', file_get_contents($this->workdir . 'index.html'));
+		$this->assertEquals('KEEP', file_get_contents($target));
+
+		// dangling link, nothing must get created at the place it points to
+		unlink($this->workdir . 'index.html');
+		symlink($this->outsidedir . 'new.php', $this->workdir . 'index.html');
+		$this->assertTrue(FileDir::publishFile($source, $this->workdir . 'index.html', $uid, $uid));
+		$this->assertFalse(is_link($this->workdir . 'index.html'));
+		$this->assertFileDoesNotExist($this->outsidedir . 'new.php');
+
+		// no leftovers of temporary files
+		$this->assertEquals(['.', '..', 'index.html'], scandir($this->workdir));
+	}
+
+	/**
+	 * as root, the file is written with the rights of the customer: a folder of the customer
+	 * which was swapped for a link to a place the customer cannot write to stays untouched
+	 */
+	public function testPublishFileWritesWithRightsOfGivenUser()
+	{
+		if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+			$this->markTestSkipped('needs to run as root');
+		}
+		$source = $this->outsidedir . 'report.html';
+		file_put_contents($source, 'REPORT');
+		chmod($this->outsidedir, 0755);
+		mkdir($this->workdir . 'stats');
+		chown($this->workdir . 'stats', 54321);
+
+		$this->assertTrue(FileDir::publishFile($source, $this->workdir . 'stats/index.html', 54321, 54321));
+		$this->assertEquals(54321, fileowner($this->workdir . 'stats/index.html'));
+		$this->assertEquals(0, posix_geteuid());
+		$this->assertEquals(0, posix_getegid());
+
+		// folder gets swapped for a link to a directory of root
+		symlink($this->outsidedir, $this->workdir . 'goaccess');
+		$this->assertFalse(FileDir::publishFile($source, $this->workdir . 'goaccess/index.html', 54321, 54321));
+		$this->assertFileDoesNotExist($this->outsidedir . 'index.html');
+		$this->assertEquals(0, posix_geteuid());
+	}
+
+	public function testPublishDirCopiesOnlyRegularFilesMatchingFilter()
+	{
+		$uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+		mkdir($this->outsidedir . 'state/2026-11', 0700, true);
+		file_put_contents($this->outsidedir . 'state/index.html', 'A');
+		file_put_contents($this->outsidedir . 'state/webalizer.hist', 'B');
+		file_put_contents($this->outsidedir . 'state/2026-11/page.html', 'C');
+		symlink('/etc/passwd', $this->outsidedir . 'state/link.html');
+		chmod($this->workdir, 0777);
+		// planted by the customer
+		symlink($this->outsidedir . 'new.php', $this->workdir . 'index.html');
+
+		FileDir::publishDir($this->outsidedir . 'state/', $this->workdir, $uid, $uid, 0, function ($filename) {
+			return substr($filename, -5) == '.html';
+		});
+
+		$this->assertEquals('A', file_get_contents($this->workdir . 'index.html'));
+		$this->assertEquals('C', file_get_contents($this->workdir . '2026-11/page.html'));
+		$this->assertFileDoesNotExist($this->workdir . 'webalizer.hist');
+		$this->assertFileDoesNotExist($this->workdir . 'link.html');
+		$this->assertFileDoesNotExist($this->outsidedir . 'new.php');
+	}
 }
