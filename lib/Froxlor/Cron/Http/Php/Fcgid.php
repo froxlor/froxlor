@@ -28,6 +28,7 @@ namespace Froxlor\Cron\Http\Php;
 use Froxlor\Database\Database;
 use Froxlor\Domain\Domain;
 use Froxlor\FileDir;
+use Froxlor\FroxlorLogger;
 use Froxlor\PhpHelper;
 use Froxlor\Settings;
 
@@ -102,17 +103,43 @@ class Fcgid
 		// Set Binary
 		$starter_file .= "exec " . $phpconfig['binary'] . " -c " . escapeshellarg($this->getConfigDir()) . "\n";
 
-		// remove +i attribute, so starter can be overwritten
-		if (file_exists($this->getStarterFile())) {
-			FileDir::removeImmutable($this->getStarterFile());
+		// the directory belongs to the customer (suexec requires that), so the starter is
+		// never written, chown'ed or chmod'ed by its name as root: it is created with the
+		// rights of the customer and moved into place
+		$starter_filename = $this->getStarterFile();
+		// remove +i attribute, so starter can be replaced (does not follow symlinks)
+		if (is_file($starter_filename) && !is_link($starter_filename)) {
+			FileDir::removeImmutable($starter_filename);
 		}
+		list($uid, $gid) = $this->getUidGid();
+		if (!FileDir::writeFileAs($starter_filename, $starter_file, 0750, $uid, $gid)) {
+			FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'Unable to create php-fcgi-starter for domain "' . $this->domain['domain'] . '" as user ' . $this->domain['guid']);
+			return;
+		}
+		clearstatcache(true);
+		if (is_file($starter_filename) && !is_link($starter_filename)) {
+			FileDir::setImmutable($starter_filename);
+		}
+	}
 
-		$starter_file_handler = fopen($this->getStarterFile(), 'w');
-		fwrite($starter_file_handler, $starter_file);
-		fclose($starter_file_handler);
-		FileDir::safe_exec('chmod 750 ' . escapeshellarg($this->getStarterFile()));
-		FileDir::safe_exec('chown ' . $this->domain['guid'] . ':' . $this->domain['guid'] . ' ' . escapeshellarg($this->getStarterFile()));
-		FileDir::setImmutable($this->getStarterFile());
+	/**
+	 * uid and gid of the user the starter runs as, a customer has
+	 * the numeric guid, our own vhost has the name of the user
+	 *
+	 * @return array
+	 */
+	private function getUidGid(): array
+	{
+		$guid = $this->domain['guid'];
+		if (is_numeric($guid)) {
+			return [(int)$guid, (int)$guid];
+		}
+		$user = function_exists('posix_getpwnam') ? posix_getpwnam($guid) : false;
+		$group = function_exists('posix_getgrnam') ? posix_getgrnam($guid) : false;
+		if (empty($user)) {
+			return [0, 0];
+		}
+		return [(int)$user['uid'], (int)(!empty($group) ? $group['gid'] : $user['gid'])];
 	}
 
 	/**
@@ -144,12 +171,10 @@ class Fcgid
 	 */
 	public function getStarterFile()
 	{
-		// the customer owns $configdir's contents (though not $configdir itself), so a filename
-		// inside it could have been replaced with a symlink since the last run - re-validate so
-		// the fopen('w')/chown in createStarterFile() can't follow it outside of $configdir
-		$configdir = $this->getConfigDir();
-		$starter_filename = FileDir::makeCorrectFile($configdir . '/php-fcgi-starter', $configdir);
-		return $starter_filename;
+		// the customer owns $configdir, so this name can be (replaced with) a symlink at any
+		// time. A check here cannot prevent that, never use the name for anything privileged
+		// which follows symlinks - see createConfig()
+		return FileDir::makeCorrectFile($this->getConfigDir() . '/php-fcgi-starter');
 	}
 
 	/**
@@ -216,11 +241,10 @@ class Fcgid
 		$phpini_file .= PhpHelper::replaceVariables($phpconfig['phpsettings'], $php_ini_variables);
 		$phpini_file = str_replace('"none"', 'none', $phpini_file);
 		// $phpini_file = preg_replace('/\"+/', '"', $phpini_file);
-		$phpini_file_handler = fopen($this->getIniFile(), 'w');
-		fwrite($phpini_file_handler, $phpini_file);
-		fclose($phpini_file_handler);
-		FileDir::safe_exec('chown root:0 ' . escapeshellarg($this->getIniFile()));
-		FileDir::safe_exec('chmod 0644 ' . escapeshellarg($this->getIniFile()));
+		// see createConfig(): created as new file (root:0, 0644) and moved into place
+		if (!FileDir::writeFileAs($this->getIniFile(), $phpini_file, 0644)) {
+			FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'Unable to create php.ini for domain "' . $this->domain['domain'] . '"');
+		}
 	}
 
 	/**
@@ -279,9 +303,7 @@ class Fcgid
 	 */
 	public function getIniFile()
 	{
-		// see getStarterFile() - $configdir's contents are customer-writable
-		$configdir = $this->getConfigDir();
-		$phpini_filename = FileDir::makeCorrectFile($configdir . '/php.ini', $configdir);
-		return $phpini_filename;
+		// see getStarterFile() - $configdir is customer-writable
+		return FileDir::makeCorrectFile($this->getConfigDir() . '/php.ini');
 	}
 }

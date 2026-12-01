@@ -121,6 +121,55 @@ class FileDir
 	}
 
 	/**
+	 * Writes a file into a directory another (customer-)user has write-access to. The content
+	 * goes to a new temporary file which then replaces the destination, so nothing which is
+	 * (or gets) placed at the name of the destination is followed, see publishFile().
+	 * Neither owner nor mode are set by name afterwards: the file is created with the
+	 * rights of the given user and gets its mode on creation.
+	 *
+	 * @param string $filename
+	 * @param string $content
+	 * @param int $mode
+	 * @param int $uid owner of the file, 0 to write it as the current user
+	 * @param int $gid
+	 *
+	 * @return bool
+	 */
+	public static function writeFileAs(string $filename, string $content, int $mode, int $uid = 0, int $gid = 0): bool
+	{
+		try {
+			return (bool)self::runAsUser($uid, $gid, function () use ($filename, $content, $mode) {
+				$is_root = !function_exists('posix_geteuid') || posix_geteuid() === 0;
+				if ($is_root && ($mode & 0111) != 0) {
+					// needs a chmod() by name (see below), never do this privileged
+					return false;
+				}
+				$tmpfile = dirname($filename) . '/.' . basename($filename) . '.' . bin2hex(random_bytes(8));
+				$old_umask = umask(~$mode & 0777);
+				// x = O_EXCL, fails if anything (including a symlink) exists with that name
+				$out = @fopen($tmpfile, 'xb');
+				umask($old_umask);
+				if ($out === false) {
+					return false;
+				}
+				$written = fwrite($out, $content);
+				fclose($out);
+				// fopen() never sets the x-bits; we are not privileged here, so a link
+				// at that name only leads to what the user could chmod anyway
+				$mode_ok = ($mode & 0111) == 0 || @chmod($tmpfile, $mode);
+				// rename() replaces a symlink instead of following it
+				if ($written !== strlen($content) || !$mode_ok || !@rename($tmpfile, $filename)) {
+					@unlink($tmpfile);
+					return false;
+				}
+				return true;
+			});
+		} catch (Exception $e) {
+			return false;
+		}
+	}
+
+	/**
 	 * Copies all regular files of a directory (recursively) into a directory the given
 	 * (customer-)user has write-access to, see publishFile()
 	 *
@@ -883,7 +932,8 @@ class FileDir
 	{
 		if (self::isFreeBSD()) {
 			// FreeBSD style
-			return 'chflags ' . (($remove === true) ? 'noschg ' : 'schg ');
+			// -h: do not follow symlinks (chattr never does)
+			return 'chflags -h ' . (($remove === true) ? 'noschg ' : 'schg ');
 		} else {
 			// Linux style
 			return 'chattr ' . (($remove === true) ? '-i ' : '+i ');

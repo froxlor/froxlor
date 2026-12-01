@@ -515,6 +515,44 @@ class FileDirTest extends TestCase
 		$this->assertEquals(0, posix_geteuid());
 	}
 
+	/**
+	 * GHSA-c2w8-x85f-wqpc: files root has to write into a folder of the customer (.ftpquota,
+	 * fcgid-starter) get their owner and mode without a chown/chmod by name afterwards
+	 */
+	public function testWriteFileAsReplacesSymlinkAndSetsOwnerAndMode()
+	{
+		if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+			$this->markTestSkipped('needs to run as root');
+		}
+		$target = $this->outsidedir . 'target';
+		file_put_contents($target, 'KEEP');
+		chmod($target, 0600);
+		chown($this->workdir, 54321);
+
+		symlink($target, $this->workdir . '.ftpquota');
+		$this->assertTrue(FileDir::writeFileAs($this->workdir . '.ftpquota', '0 1024', 0644, 54321, 54321));
+		clearstatcache(true);
+		$this->assertFalse(is_link($this->workdir . '.ftpquota'));
+		$this->assertEquals('0 1024', file_get_contents($this->workdir . '.ftpquota'));
+		$this->assertEquals(54321, fileowner($this->workdir . '.ftpquota'));
+		$this->assertEquals(0644, fileperms($this->workdir . '.ftpquota') & 0777);
+
+		$this->assertTrue(FileDir::writeFileAs($this->workdir . 'starter', 'x', 0750, 54321, 54321));
+		$this->assertEquals(0750, fileperms($this->workdir . 'starter') & 0777);
+
+		// as root: owner root, mode on creation - and never anything executable
+		$this->assertTrue(FileDir::writeFileAs($this->workdir . 'php.ini', 'x', 0644));
+		$this->assertEquals(0, fileowner($this->workdir . 'php.ini'));
+		$this->assertEquals(0644, fileperms($this->workdir . 'php.ini') & 0777);
+		$this->assertFalse(FileDir::writeFileAs($this->workdir . 'rootstarter', 'x', 0750));
+
+		$this->assertEquals('KEEP', file_get_contents($target));
+		$this->assertEquals(0, fileowner($target));
+		$this->assertEquals(0600, fileperms($target) & 0777);
+		$this->assertEquals(['.', '..', '.ftpquota', 'php.ini', 'starter'], scandir($this->workdir));
+		$this->assertEquals(0, posix_geteuid());
+	}
+
 	public function testPublishDirCopiesOnlyRegularFilesMatchingFilter()
 	{
 		$uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
