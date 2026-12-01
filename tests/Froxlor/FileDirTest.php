@@ -1,4 +1,4 @@
-<?php
+fix: fcgid starter and php.ini are no longer written/chowned by name as root in the customer-owned config directory (GHSA-c2w8-x85f-wqpc)<?php
 use PHPUnit\Framework\TestCase;
 
 use Froxlor\FileDir;

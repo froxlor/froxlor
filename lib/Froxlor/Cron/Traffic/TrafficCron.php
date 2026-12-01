@@ -502,15 +502,6 @@ class TrafficCron extends FroxlorCron
 					'customerid' => $row['customerid']
 				]);
 
-				// get correct user
-				if ((Settings::Get('system.mod_fcgid') == 1 || Settings::Get('phpfpm.enabled') == 1) && $row['deactivated'] == '0') {
-					$user = $row['loginname'];
-					$group = $row['loginname'];
-				} else {
-					$user = $row['guid'];
-					$group = $row['guid'];
-				}
-
 				while ($row_quota = $result_quota_stmt->fetch(PDO::FETCH_ASSOC)) {
 					// re-validate: the ftp-users homedir was contained when it was set, but a
 					// customer-controlled path component could have been swapped for a symlink
@@ -521,11 +512,12 @@ class TrafficCron extends FroxlorCron
 						FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'traffic::pureftpd-quota: homedir "' . $row_quota['homedir'] . '" is unsafe, skipping: ' . $e->getMessage());
 						continue;
 					}
-					$fh = fopen($quotafile, 'w');
+					// the check above cannot prevent a link from being put there right after it, so
+					// the file is written with the rights of the customer and moved into place
 					$stringdata = "0 " . $current_diskspace['all'] * 1024 . "";
-					fwrite($fh, $stringdata);
-					fclose($fh);
-					FileDir::safe_exec('chown ' . $user . ':' . $group . ' ' . escapeshellarg($quotafile) . '');
+					if (!FileDir::writeFileAs($quotafile, $stringdata, 0644, (int)$row['guid'], (int)$row['guid'])) {
+						FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'traffic::pureftpd-quota: unable to write "' . $quotafile . '"');
+					}
 				}
 			}
 		}
