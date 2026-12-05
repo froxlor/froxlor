@@ -387,6 +387,14 @@ if (Froxlor::isDatabaseVersion('202611210')) {
 	Froxlor::updateToDbVersion('202611220');
 }
 
+if (Froxlor::isDatabaseVersion('202611220')) {
+	Update::showUpdateStep("Adding new setting for TLS key exchange groups");
+	Settings::AddNew("system.ssl_ecdh_curve", '');
+	Update::lastStepStatus(0);
+
+	Froxlor::updateToDbVersion('202612050');
+}
+
 if (Froxlor::isFroxlorVersion('2.3.17')) {
 	Update::showUpdateStep("Assigning api-keys of moved customers to their current admin");
 	Database::query("

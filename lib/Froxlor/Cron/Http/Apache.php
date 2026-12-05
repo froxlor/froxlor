@@ -433,6 +433,7 @@ class Apache extends HttpConfigBase
 									}
 									$this->virtualhosts_data[$vhosts_filename] .= ' SSLOpenSSLConfCmd DHParameters "' . $dhparams . '"' . "\n";
 								}
+								$this->virtualhosts_data[$vhosts_filename] .= $this->getSslGroupsDirective(' ');
 								$this->virtualhosts_data[$vhosts_filename] .= ' SSLCompression Off' . "\n";
 								if (Settings::Get('system.sessionticketsenabled') == '1') {
 									$this->virtualhosts_data[$vhosts_filename] .= ' SSLSessionTickets ' . ($domain['ssl_sessiontickets'] == '1' ? 'on' : 'off') . "\n";
@@ -746,6 +747,7 @@ class Apache extends HttpConfigBase
 						}
 						$vhost_content .= '  SSLOpenSSLConfCmd DHParameters "' . $dhparams . '"' . "\n";
 					}
+					$vhost_content .= $this->getSslGroupsDirective('  ');
 					$vhost_content .= '  SSLCompression Off' . "\n";
 					if (Settings::Get('system.sessionticketsenabled') == '1') {
 						$vhost_content .= '  SSLSessionTickets ' . ($domain['ssl_sessiontickets'] == '1' ? 'on' : 'off') . "\n";
@@ -1495,5 +1497,23 @@ class Apache extends HttpConfigBase
 				}
 			}
 		}
+	}
+
+	/**
+	 * returns the SSLOpenSSLConfCmd line for the configured key exchange groups
+	 * (setting system.ssl_ecdh_curve, e.g. X25519MLKEM768/X25519:secp384r1:prime256v1),
+	 * or an empty string if not set / invalid
+	 *
+	 * @param string $indent
+	 *
+	 * @return string
+	 */
+	protected function getSslGroupsDirective(string $indent): string
+	{
+		$groups = $this->getSslGroups();
+		if ($groups == '') {
+			return '';
+		}
+		return $indent . 'SSLOpenSSLConfCmd Groups ' . $groups . "\n";
 	}
 }

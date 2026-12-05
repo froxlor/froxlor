@@ -26,6 +26,7 @@
 namespace Froxlor\Settings;
 
 use Exception;
+use Froxlor\Cron\Http\HttpConfigBase;
 use Froxlor\Cron\TaskId;
 use Froxlor\Database\Database;
 use Froxlor\Database\DbManager;
@@ -42,6 +43,15 @@ use PDO;
 
 class Store
 {
+
+	/**
+	 * normalizes the list of TLS key exchange groups before storing it
+	 * (e.g. " a / b, c ; " -> "a/b:c"), see HttpConfigBase::normalizeSslGroups()
+	 */
+	public static function storeSettingSslGroups($fieldname, $fielddata, $newfieldvalue)
+	{
+		return self::storeSettingField($fieldname, $fielddata, HttpConfigBase::normalizeSslGroups((string)$newfieldvalue));
+	}
 
 	public static function storeSettingClearCertificates($fieldname, $fielddata, $newfieldvalue)
 	{

@@ -81,6 +81,21 @@ return [
 					'save_method' => 'storeSettingField',
 					'advanced_mode' => true
 				],
+				'system_ssl_ecdh_curve' => [
+					'label' => lng('serversettings.ssl.ssl_ecdh_curve'),
+					'settinggroup' => 'system',
+					'varname' => 'ssl_ecdh_curve',
+					'type' => 'text',
+					// group names (optional prefix '?', '*' or '-'), separated by ':' ',' or whitespace, tuples by '/';
+					// surrounding whitespace and a trailing ';' are tolerated, the value is normalized on save
+					'string_regexp' => '/^\s*[?*\-]{0,3}[a-zA-Z0-9][a-zA-Z0-9_\-]*(?:(?:\s*[\/,:]\s*|\s+)[?*\-]{0,3}[a-zA-Z0-9][a-zA-Z0-9_\-]*)*[\s;]*$/D',
+					'string_emptyallowed' => true,
+					'default' => '',
+					// nginx: ssl_ecdh_curve, apache 2.4: SSLOpenSSLConfCmd Groups
+					'visible' => Settings::Get('system.webserver') == "nginx" || (Settings::Get('system.webserver') == "apache2" && Settings::Get('system.apache24') == 1),
+					'save_method' => 'storeSettingSslGroups',
+					'advanced_mode' => true
+				],
 				'system_ssl_cert_file' => [
 					'label' => lng('serversettings.ssl.ssl_cert_file'),
 					'settinggroup' => 'system',
