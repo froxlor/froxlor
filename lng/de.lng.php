@@ -1672,6 +1672,10 @@ Vielen Dank, Ihr Administrator',
 				'title' => 'SSL Protokollversion festlegen',
 				'description' => 'Dies ist eine Liste von SSL/TLS Protokollversionen die genutzt werden sollen (oder auch nicht genutzt werden sollen), wenn SSL verwendet wird. <b>Hinweis:</b> Ältere Browser sind möglicherweise nicht vollständig zum neusten Protokoll kompatibel.<br /><br /><b>Standard-Wert ist:</b><pre>TLSv1.2</pre>',
 			],
+			'ssl_ecdh_curve' => [
+				'title' => 'Schlüsselaustausch-Gruppen (ssl_ecdh_curve)',
+				'description' => 'Durch Doppelpunkte getrennte Liste von Schlüsselaustausch-Gruppen / Kurven. Wird in jeden SSL-vHost geschrieben (Domains und IP/Port): bei nginx als <code>ssl_ecdh_curve</code>, bei Apache 2.4 als <code>SSLOpenSSLConfCmd Groups</code>. Leer lassen, um den Webserver-/OpenSSL-Standard zu verwenden.<br /><br />Beispiel mit hybridem Post-Quanten-Schlüsselaustausch (benötigt OpenSSL 3.5 oder neuer und TLSv1.3):<pre>X25519MLKEM768:X25519:secp384r1:prime256v1</pre><b>ACHTUNG:</b> Gruppen, die das installierte OpenSSL nicht kennt, verhindern den Start des Webservers. Prüfen mit <code>openssl list -tls-groups</code>.',
+			],
 			'tlsv13_cipher_list' => [
 				'title' => 'Explizite TLSv1.3 Ciphers, wenn genutzt',
 				'description' => 'Dies ist eine Liste von Ciphers, die genutzt werden sollen (oder auch nicht genutzt werden sollen), wenn eine TLSv1.3 Verbindung hergestellt werden soll. Eine Liste aller Ciphers und wie diese hinzugefügt/ausgeschlossen werden ist <a href="https://wiki.openssl.org/index.php/TLS1.3">der Dokumentation für TLSv1.3</a> zu entnehmen.<br /><br /><b>Standard-Wert ist leer</b>',

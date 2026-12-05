@@ -43,6 +43,18 @@ use PDO;
 class Store
 {
 
+	/**
+	 * normalizes the list of TLS key exchange groups to a clean colon-separated list
+	 * (e.g. " a, b:c ; " -> "a:b:c") before storing it
+	 */
+	public static function storeSettingSslGroups($fieldname, $fielddata, $newfieldvalue)
+	{
+		// a pasted directive name ("ssl_ecdh_curve ...") is dropped as well
+		$newfieldvalue = preg_replace('/^\s*ssl_ecdh_curve\s+/i', '', (string)$newfieldvalue);
+		$parts = preg_split('/[\s,:;]+/', $newfieldvalue, -1, PREG_SPLIT_NO_EMPTY);
+		return self::storeSettingField($fieldname, $fielddata, implode(':', $parts));
+	}
+
 	public static function storeSettingClearCertificates($fieldname, $fielddata, $newfieldvalue)
 	{
 		$returnvalue = self::storeSettingField($fieldname, $fielddata, $newfieldvalue);

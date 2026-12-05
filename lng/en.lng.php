@@ -1794,6 +1794,10 @@ Yours sincerely, your administrator',
 				'title' => 'Configure the TLS protocol version',
 				'description' => 'This is a list of ssl protocols that you want (or don\'t want) to use when using SSL. <b>Notice:</b> Some older browsers may not support the newest protocol versions.<br /><br /><b>Default value is:</b><pre>TLSv1.2</pre>',
 			],
+			'ssl_ecdh_curve' => [
+				'title' => 'Key exchange groups (ssl_ecdh_curve)',
+				'description' => 'Colon-separated list of key exchange groups / curves, written into every SSL vHost (domains and IP/port): nginx as <code>ssl_ecdh_curve</code>, Apache 2.4 as <code>SSLOpenSSLConfCmd Groups</code>. Leave empty to use the webserver/OpenSSL default.<br /><br />Example with hybrid post-quantum key exchange (requires OpenSSL 3.5 or newer and TLSv1.3):<pre>X25519MLKEM768:X25519:secp384r1:prime256v1</pre><b>Attention:</b> groups unknown to the installed OpenSSL will prevent the webserver from starting. Check with <code>openssl list -tls-groups</code>.',
+			],
 			'tlsv13_cipher_list' => [
 				'title' => 'Configure explicit TLSv1.3 ciphers if used',
 				'description' => 'This is a list of ciphers that you want (or don\'t want) to use when talking TLSv1.3. For a list of ciphers and how to include/exclude them, see <a href="https://wiki.openssl.org/index.php/TLS1.3">the docs for TLSv1.3</a>.<br /><br /><b>Default value is empty</b>',
