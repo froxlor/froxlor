@@ -1501,7 +1501,7 @@ class Apache extends HttpConfigBase
 
 	/**
 	 * returns the SSLOpenSSLConfCmd line for the configured key exchange groups
-	 * (setting system.ssl_ecdh_curve, e.g. X25519MLKEM768:X25519:secp384r1:prime256v1),
+	 * (setting system.ssl_ecdh_curve, e.g. X25519MLKEM768/X25519:secp384r1:prime256v1),
 	 * or an empty string if not set / invalid
 	 *
 	 * @param string $indent
@@ -1510,8 +1510,8 @@ class Apache extends HttpConfigBase
 	 */
 	protected function getSslGroupsDirective(string $indent): string
 	{
-		$groups = trim((string)Settings::Get('system.ssl_ecdh_curve'));
-		if ($groups == '' || !preg_match('/^[a-zA-Z0-9_\-]+(:[a-zA-Z0-9_\-]+)*$/D', $groups)) {
+		$groups = $this->getSslGroups();
+		if ($groups == '') {
 			return '';
 		}
 		return $indent . 'SSLOpenSSLConfCmd Groups ' . $groups . "\n";

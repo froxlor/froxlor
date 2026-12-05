@@ -65,6 +65,55 @@ zAqCkc3OyX3Pjsm1Wn+IpGtNtahR9EGC4caKAH5eZV9q//////////8CAQI=
 -----END DH PARAMETERS-----
 EOC;
 
+	/**
+	 * normalizes a list of TLS key exchange groups: removes a pasted directive name, whitespace and a
+	 * trailing ';', accepts ',' / whitespace as separators within a tuple and keeps OpenSSL 3.5 tuples ('/')
+	 * as well as the group prefixes '?', '*' and '-', e.g. " X25519MLKEM768 / X25519, secp384r1 ;"
+	 * becomes "X25519MLKEM768/X25519:secp384r1"
+	 *
+	 * @param string $value
+	 *
+	 * @return string
+	 */
+	public static function normalizeSslGroups(string $value): string
+	{
+		$value = preg_replace('/^\s*(?:ssl_ecdh_curve|SSLOpenSSLConfCmd\s+Groups)\s+/i', '', $value);
+		$tuples = [];
+		foreach (explode('/', $value) as $tuple) {
+			$groups = preg_split('/[\s,:;]+/', $tuple, -1, PREG_SPLIT_NO_EMPTY);
+			if (!empty($groups)) {
+				$tuples[] = implode(':', $groups);
+			}
+		}
+		return implode('/', $tuples);
+	}
+
+	/**
+	 * checks a normalized list of TLS key exchange groups (group names, optionally prefixed
+	 * with '?', '*' or '-', separated by ':' and grouped into tuples by '/')
+	 *
+	 * @param string $value
+	 *
+	 * @return bool
+	 */
+	public static function isValidSslGroups(string $value): bool
+	{
+		$group = '[?*\-]{0,3}[a-zA-Z0-9][a-zA-Z0-9_\-]*';
+		return (bool)preg_match('/^' . $group . '(?:[:\/]' . $group . ')*$/D', $value);
+	}
+
+	/**
+	 * returns the configured TLS key exchange groups (setting system.ssl_ecdh_curve)
+	 * or an empty string if not set / invalid
+	 *
+	 * @return string
+	 */
+	protected function getSslGroups(): string
+	{
+		$groups = self::normalizeSslGroups((string)Settings::Get('system.ssl_ecdh_curve'));
+		return ($groups !== '' && self::isValidSslGroups($groups)) ? $groups : '';
+	}
+
 	public function init()
 	{
 		// if Let's Encrypt is activated, run it before regeneration of webserver configfiles

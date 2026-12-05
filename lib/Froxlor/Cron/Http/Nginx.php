@@ -422,10 +422,10 @@ class Nginx extends HttpConfigBase
 				// When >1.11.0: Defaults to auto, using recommended curves provided by OpenSSL.
 				// see https://github.com/Froxlor/Froxlor/issues/652
 				// $sslsettings .= "\t" . 'ssl_ecdh_curve secp384r1;' . "\n";
-				// optional key exchange groups (e.g. X25519MLKEM768:X25519:secp384r1:prime256v1), empty = nginx/OpenSSL default
-				$ssl_ecdh_curve = trim((string)Settings::Get('system.ssl_ecdh_curve'));
-				if ($ssl_ecdh_curve != '' && preg_match('/^[a-zA-Z0-9_\-]+(:[a-zA-Z0-9_\-]+)*$/D', $ssl_ecdh_curve)) {
-					$sslsettings .= "\t" . 'ssl_ecdh_curve ' . $ssl_ecdh_curve . ';' . "\n";
+				// optional key exchange groups (e.g. X25519MLKEM768/X25519:secp384r1:prime256v1), empty = nginx/OpenSSL default
+				$ssl_groups = $this->getSslGroups();
+				if ($ssl_groups != '') {
+					$sslsettings .= "\t" . 'ssl_ecdh_curve ' . $ssl_groups . ';' . "\n";
 				}
 				$sslsettings .= "\t" . 'ssl_prefer_server_ciphers ' . (isset($domain_or_ip['ssl_honorcipherorder']) && $domain_or_ip['ssl_honorcipherorder'] == '1' ? 'on' : 'off') . ';' . "\n";
 				if (Settings::Get('system.sessionticketsenabled') == '1') {

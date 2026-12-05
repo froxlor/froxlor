@@ -86,9 +86,9 @@ return [
 					'settinggroup' => 'system',
 					'varname' => 'ssl_ecdh_curve',
 					'type' => 'text',
-					// only group names, separated by ':' ',' or whitespace; surrounding whitespace and a trailing ';'
-					// are tolerated and removed on save (value is normalized to 'a:b:c' in storeSettingFieldAddNew)
-					'string_regexp' => '/^\s*[a-zA-Z0-9_\-]+(?:[\s,:]+[a-zA-Z0-9_\-]+)*[\s;]*$/D',
+					// group names (optional prefix '?', '*' or '-'), separated by ':' ',' or whitespace, tuples by '/';
+					// surrounding whitespace and a trailing ';' are tolerated, the value is normalized on save
+					'string_regexp' => '/^\s*[?*\-]{0,3}[a-zA-Z0-9][a-zA-Z0-9_\-]*(?:(?:\s*[\/,:]\s*|\s+)[?*\-]{0,3}[a-zA-Z0-9][a-zA-Z0-9_\-]*)*[\s;]*$/D',
 					'string_emptyallowed' => true,
 					'default' => '',
 					// nginx: ssl_ecdh_curve, apache 2.4: SSLOpenSSLConfCmd Groups
