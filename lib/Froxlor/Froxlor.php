@@ -34,7 +34,7 @@ final class Froxlor
 	const VERSION = '2.3.18';
 
 	// Database version (YYYYMMDDC where C is a daily counter)
-	const DBVERSION = '202611300';
+	const DBVERSION = '202612020';
 
 	// Distribution branding-tag (used for Debian etc.)
 	const BRANDING = '';

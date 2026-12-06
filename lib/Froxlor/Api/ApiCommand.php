@@ -235,9 +235,14 @@ abstract class ApiCommand extends ApiParameter
 	 */
 	protected static function updateResourceUsage($table = null, $keyfield = null, $key = null, $operator = '+', $resource = null, $extra = null, $step = 1)
 	{
+		$new_value = "`" . $resource . "` " . $operator . " " . (int)$step;
+		if ($operator == '-') {
+			// a usage can never be negative, otherwise more than the limit could be used afterwards
+			$new_value = "GREATEST(CAST(`" . $resource . "` AS SIGNED) - " . (int)$step . ", 0)";
+		}
 		$stmt = Database::prepare("
 			UPDATE `" . $table . "`
-			SET `" . $resource . "` = `" . $resource . "` " . $operator . " " . (int)$step . " " . $extra . "
+			SET `" . $resource . "` = " . $new_value . " " . $extra . "
 			WHERE `" . $keyfield . "` = :key
 		");
 		Database::pexecute($stmt, [

@@ -759,7 +759,7 @@ opcache.validate_timestamps'),
 	('panel', 'settings_mode', '0'),
 	('panel', 'menu_collapsed', '1'),
 	('panel', 'version', '2.3.18'),
-	('panel', 'db_version', '202611300');
+	('panel', 'db_version', '202612020');
 
 
 DROP TABLE IF EXISTS `panel_tasks`;

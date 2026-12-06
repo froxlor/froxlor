@@ -500,3 +500,13 @@ if (Froxlor::isDatabaseVersion('202611281')) {
 
 	Froxlor::updateToDbVersion('202611300');
 }
+
+if (Froxlor::isDatabaseVersion('202611300')) {
+	Update::showUpdateStep("Recalculating resource usage of customers and admins");
+	// the number of used email-forwarders of a customer could be lowered without
+	// removing a forwarder (GHSA-9gvh-w9vv-8v23), set all counters to the real usage
+	\Froxlor\User::updateCounters();
+	Update::lastStepStatus(0);
+
+	Froxlor::updateToDbVersion('202612020');
+}

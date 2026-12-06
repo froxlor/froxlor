@@ -96,7 +96,7 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 
 			if (!Validate::validateEmail($destination)) {
 				Response::standardError('destinationiswrong', $destination, true);
-			} elseif ($destination == $result['email']) {
+			} elseif ($destination == $result['email'] || $destination == $result['email_full']) {
 				Response::standardError('destinationalreadyexistasmail', $destination, true);
 			} elseif (in_array($destination, $result['destination_array'])) {
 				Response::standardError('destinationalreadyexist', $destination, true);
@@ -282,8 +282,8 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 		]);
 		$id = $result['id'];
 
-		$result['destination'] = explode(' ', $result['destination']);
-		if (isset($result['destination'][$forwarderid]) && $result['email'] != $result['destination'][$forwarderid]) {
+		$result['destination'] = explode(' ', $result['destination'] ?? '');
+		if (self::isForwarder($result, $forwarderid)) {
 			// get needed customer info to reduce the email-forwarder-counter by one
 			$customer = $this->getCustomerData();
 			$this->checkRecordOwner($customer, $result);
@@ -315,5 +315,27 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 			return $this->response($result);
 		}
 		throw new Exception("Unknown forwarder id", 404);
+	}
+
+	/**
+	 * whether the given index of the destinations of an email-address is a forwarder, which
+	 * is neither an empty entry (no destinations at all) nor the address of its own mailbox
+	 *
+	 * @param array $email email-address with 'destination' as array
+	 * @param mixed $forwarderid
+	 *
+	 * @return bool
+	 */
+	public static function isForwarder(array $email, $forwarderid): bool
+	{
+		if (!is_array($email['destination']) || !is_numeric($forwarderid) || !isset($email['destination'][$forwarderid])) {
+			return false;
+		}
+		$entry = $email['destination'][$forwarderid];
+		if (trim($entry) == '' || $entry == $email['email']) {
+			return false;
+		}
+		// 'email' of a catchall-address is '@domain.tld', its mailbox is 'email_full'
+		return (int)$email['popaccountid'] == 0 || $entry != $email['email_full'];
 	}
 }

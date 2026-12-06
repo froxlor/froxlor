@@ -629,7 +629,7 @@ if ($page == 'email_domain') {
 			$forwarderid = Request::any('forwarderid', 0);
 			$result['destination'] = explode(' ', $result['destination']);
 
-			if (isset($result['destination'][$forwarderid]) && $result['email'] != $result['destination'][$forwarderid]) {
+			if (EmailForwarders::isForwarder($result, $forwarderid)) {
 				$forwarder = $result['destination'][$forwarderid];
 
 				if (Request::post('send') == 'send') {
