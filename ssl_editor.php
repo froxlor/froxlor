@@ -31,6 +31,7 @@ if (!defined('AREA')) {
 use Froxlor\Api\Commands\Certificates;
 use Froxlor\Api\Commands\SubDomains;
 use Froxlor\Database\Database;
+use Froxlor\Domain\Domain;
 use Froxlor\PhpHelper;
 use Froxlor\UI\Panel\UI;
 use Froxlor\UI\Request;
@@ -60,6 +61,13 @@ if ($action == '' || $action == 'view') {
 		// automatically for Let's Encrypt enabled domains and must not be editable or
 		// viewable here
 		Response::dynamicError("SSL certificates for Let's Encrypt enabled domains are managed automatically and cannot be edited manually.");
+	}
+
+	try {
+		// mirrors Domain::canEditSSL(), which hides the editor link/button in the UI
+		Domain::validateSslEditable($result_domain);
+	} catch (Exception $e) {
+		Response::dynamicError($e->getMessage());
 	}
 
 	if (Request::post('send') == 'send') {

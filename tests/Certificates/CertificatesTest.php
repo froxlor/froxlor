@@ -194,6 +194,105 @@ class CertificatesTest extends TestCase
 		$this->assertEquals(str_replace("\n", "", $certdata['cert']), str_replace("\n", "", $result['ssl_cert_file']));
 	}
 
+	/**
+	 * regression test for GHSA-cc9m-48pq-c39j: the ssl-editor is hidden while
+	 * system.use_ssl is disabled (UI\Callbacks\Domain::canEditSSL()), the API must
+	 * not allow anyone to store certificates in that case either.
+	 */
+	public function testCertificatesAddUpdateDeniedIfSslDisabled()
+	{
+		global $admin_userdata;
+		$customer_userdata = json_decode(Customers::getLocal($admin_userdata, array(
+			'loginname' => 'test1'
+		))->get(), true)['data'];
+		$reseller_userdata = json_decode(Admins::getLocal($admin_userdata, array(
+			'loginname' => 'reseller'
+		))->get(), true)['data'];
+		$reseller_userdata['adminsession'] = 1;
+
+		$certdata = $this->generateKey();
+		$params = array(
+			'domainname' => 'mysub2.test2.local',
+			'ssl_cert_file' => $certdata['cert'],
+			'ssl_key_file' => $certdata['key']
+		);
+
+		\Froxlor\Settings::Set('system.use_ssl', '0', true);
+		try {
+			foreach ([$customer_userdata, $reseller_userdata, $admin_userdata] as $userdata) {
+				foreach (['add', 'update'] as $method) {
+					try {
+						Certificates::getLocal($userdata, $params)->{$method}();
+						$this->fail('Certificates.' . $method . ' must be denied for ' . $userdata['loginname'] . ' if SSL is disabled');
+					} catch (\Exception $e) {
+						$this->assertEquals(405, $e->getCode(), $e->getMessage());
+						$this->assertEquals('You cannot access this resource', $e->getMessage());
+					}
+				}
+			}
+		} finally {
+			\Froxlor\Settings::Set('system.use_ssl', '1', true);
+		}
+	}
+
+	/**
+	 * the ssl-editor is also hidden for domains without an ssl-enabled IP/port and for
+	 * deactivated domains (UI\Callbacks\Domain::canEditSSL()), same boundary for the API
+	 */
+	public function testCertificatesAddUpdateDeniedIfDomainNotSslEditable()
+	{
+		global $admin_userdata;
+		$customer_userdata = json_decode(Customers::getLocal($admin_userdata, array(
+			'loginname' => 'test1'
+		))->get(), true)['data'];
+
+		$domain = json_decode(Domains::getLocal($admin_userdata, [
+			'domain' => 'nosslcerttest.local',
+			'customerid' => $customer_userdata['customerid']
+		])->add(), true)['data'];
+
+		$certdata = $this->generateKey();
+		$params = array(
+			'domainname' => 'nosslcerttest.local',
+			'ssl_cert_file' => $certdata['cert'],
+			'ssl_key_file' => $certdata['key']
+		);
+
+		// deactivated domain
+		$upd_stmt = Database::prepare("UPDATE `" . TABLE_PANEL_DOMAINS . "` SET `deactivated` = :d WHERE `id` = :id");
+		Database::pexecute($upd_stmt, ['d' => 1, 'id' => $domain['id']]);
+		foreach ([$customer_userdata, $admin_userdata] as $userdata) {
+			try {
+				Certificates::getLocal($userdata, $params)->add();
+				$this->fail('Certificates.add must be denied for deactivated domains');
+			} catch (\Exception $e) {
+				$this->assertEquals(406, $e->getCode(), $e->getMessage());
+				$this->assertEquals('SSL certificates of deactivated domains cannot be edited.', $e->getMessage());
+			}
+		}
+		Database::pexecute($upd_stmt, ['d' => 0, 'id' => $domain['id']]);
+
+		// no ssl-enabled ip/port assigned
+		$del_stmt = Database::prepare("
+			DELETE FROM `" . TABLE_DOMAINTOIP . "` WHERE `id_domain` = :id
+			AND `id_ipandports` IN (SELECT `id` FROM `" . TABLE_PANEL_IPSANDPORTS . "` WHERE `ssl` = '1')
+		");
+		Database::pexecute($del_stmt, ['id' => $domain['id']]);
+		foreach ([$customer_userdata, $admin_userdata] as $userdata) {
+			foreach (['add', 'update'] as $method) {
+				try {
+					Certificates::getLocal($userdata, $params)->{$method}();
+					$this->fail('Certificates.' . $method . ' must be denied for domains without ssl ip/port');
+				} catch (\Exception $e) {
+					$this->assertEquals(406, $e->getCode(), $e->getMessage());
+					$this->assertEquals('The domain has no ssl-enabled IP/port combination assigned.', $e->getMessage());
+				}
+			}
+		}
+
+		Domains::getLocal($admin_userdata, ['domainname' => 'nosslcerttest.local'])->delete();
+	}
+
 	public function testCustomerCertificatesUpdate()
 	{
 		global $admin_userdata;

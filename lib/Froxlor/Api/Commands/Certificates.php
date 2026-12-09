@@ -30,6 +30,7 @@ use Froxlor\Api\ApiCommand;
 use Froxlor\Api\ResourceEntity;
 use Froxlor\Cron\TaskId;
 use Froxlor\Database\Database;
+use Froxlor\Domain\Domain as DDomain;
 use Froxlor\FroxlorLogger;
 use Froxlor\Settings;
 use Froxlor\System\Cronjob;
@@ -82,6 +83,11 @@ class Certificates extends ApiCommand implements ResourceEntity
 		if ($domain['letsencrypt'] == '1') {
 			Response::standardError('sslcertificateisletsencryptmanaged', '', true);
 		}
+
+		// the ssl-editor is only offered if SSL is enabled, the domain has an ssl-enabled
+		// IP/port and is neither email-only nor deactivated (see UI\Callbacks\Domain::canEditSSL()),
+		// the API has to enforce the same boundary for every user
+		DDomain::validateSslEditable($domain);
 
 		// parameters
 		$ssl_cert_file = $this->getParam('ssl_cert_file');
@@ -255,6 +261,11 @@ class Certificates extends ApiCommand implements ResourceEntity
 		if ($domain['letsencrypt'] == '1') {
 			Response::standardError('sslcertificateisletsencryptmanaged', '', true);
 		}
+
+		// the ssl-editor is only offered if SSL is enabled, the domain has an ssl-enabled
+		// IP/port and is neither email-only nor deactivated (see UI\Callbacks\Domain::canEditSSL()),
+		// the API has to enforce the same boundary for every user
+		DDomain::validateSslEditable($domain);
 
 		// parameters
 		$ssl_cert_file = $this->getParam('ssl_cert_file');

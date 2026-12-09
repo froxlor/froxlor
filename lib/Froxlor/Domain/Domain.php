@@ -251,6 +251,35 @@ class Domain
 	}
 
 	/**
+	 * Check whether the ssl-certificate of the given domain can be edited manually.
+	 * This is the same boundary UI\Callbacks\Domain::canEditSSL() uses to show or hide
+	 * the ssl-editor, it has to hold for the API and the ssl-editor itself as well.
+	 *
+	 * @param array $domain domain-data, requires id, letsencrypt, email_only and deactivated
+	 *
+	 * @return void
+	 * @throws \Exception if the certificate of the domain cannot be edited
+	 */
+	public static function validateSslEditable(array $domain): void
+	{
+		if (Settings::Get('system.use_ssl') != '1') {
+			throw new \Exception("You cannot access this resource", 405);
+		}
+		if ((int)($domain['email_only'] ?? 0) != 0) {
+			throw new \Exception("There are no ssl-certificates for email only domains.", 406);
+		}
+		if ((int)($domain['letsencrypt'] ?? 0) != 0) {
+			throw new \Exception(lng('error.sslcertificateisletsencryptmanaged'), 406);
+		}
+		if ((int)($domain['deactivated'] ?? 0) != 0) {
+			throw new \Exception("SSL certificates of deactivated domains cannot be edited.", 406);
+		}
+		if (!self::domainHasSslIpPort((int)$domain['id'])) {
+			throw new \Exception("The domain has no ssl-enabled IP/port combination assigned.", 406);
+		}
+	}
+
+	/**
 	 * Check whether a given domain has an ssl-ip/port assigned
 	 *
 	 * @param int $domainid
