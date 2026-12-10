@@ -333,6 +333,10 @@ class Validate
 	/**
 	 * Returns if an email-address is in correct format or not
 	 *
+	 * Quoted local-parts ("john doe"@example.com) and address-literals (john@[127.0.0.1])
+	 * are valid by RFC but not accepted, they allow characters which have a special meaning
+	 * in the configuration of the services the addresses are used for.
+	 *
 	 * @param string $email The email address to check
 	 *
 	 * @return mixed
@@ -340,6 +344,9 @@ class Validate
 	public static function validateEmail(string $email)
 	{
 		$email = strtolower($email);
+		if (preg_match('/["\\\\(),:;<>\\[\\]\\s\\x00-\\x1f\\x7f]/', $email)) {
+			return false;
+		}
 		// as of php-7.1
 		if (defined('FILTER_FLAG_EMAIL_UNICODE')) {
 			return filter_var($email, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE);

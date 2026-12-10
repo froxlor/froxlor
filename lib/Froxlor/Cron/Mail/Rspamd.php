@@ -168,16 +168,16 @@ class Rspamd
 		$email['spam_kill_level'] = $email['spam_kill_level'] == -1 ? "null" : floatval($email['spam_kill_level']);
 		$email_id = md5($email['email']);
 
-		$this->frx_settings_file .= '# Email: ' . $email['email'] . "\n";
+		$this->frx_settings_file .= '# Email: ' . preg_replace('/[\x00-\x1f\x7f]/', '', $email['email']) . "\n";
 		foreach (['rcpt', 'from'] as $type) {
 			$this->frx_settings_file .= 'frx_' . $email_id . '_' . $type . ' {' . "\n";
 			$this->frx_settings_file .= '	id = "frx_' . $email_id . '_' . $type . '";' . "\n";
 			if ($email['iscatchall']) {
 				$this->frx_settings_file .= '	priority = low;' . "\n";
-				$this->frx_settings_file .= '	' . $type . ' = "' . substr($email['email'], strpos($email['email'], '@')) . '";' . "\n";
+				$this->frx_settings_file .= '	' . $type . ' = ' . self::uclString(substr($email['email'], strrpos($email['email'], '@'))) . ';' . "\n";
 			} else {
 				$this->frx_settings_file .= '	priority = medium;' . "\n";
-				$this->frx_settings_file .= '	' . $type . ' = "' . $email['email'] . '";' . "\n";
+				$this->frx_settings_file .= '	' . $type . ' = ' . self::uclString($email['email']) . ';' . "\n";
 			}
 			if ((int)$email['bypass_spam'] == 1) {
 				$this->frx_settings_file .= '	want_spam = yes;' . "\n";
@@ -201,6 +201,21 @@ class Rspamd
 			$this->frx_settings_file .= '}' . "\n";
 		}
 		$this->frx_settings_file .= "\n";
+	}
+
+	/**
+	 * returns the given value as quoted string for the (UCL) configuration of rspamd, so
+	 * it cannot end the string and add anything else to the configuration
+	 *
+	 * @param string $value
+	 *
+	 * @return string
+	 */
+	public static function uclString(string $value): string
+	{
+		// no control characters (newlines etc.)
+		$value = preg_replace('/[\x00-\x1f\x7f]/', '', $value);
+		return '"' . addcslashes($value, '"\\') . '"';
 	}
 
 	public function reloadDaemon()

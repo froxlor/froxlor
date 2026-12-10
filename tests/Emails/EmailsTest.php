@@ -50,6 +50,31 @@ class MailsTest extends TestCase
 		Settings::Set('panel.customer_hide_options', '', true);
 	}
 
+	/**
+	 * GHSA-6vg8-hpgg-hg7r: quoted local-parts allow characters with a special meaning
+	 * in the configuration of the mail-services (e.g. rspamd)
+	 */
+	public function testCustomerEmailsAddQuotedLocalPart()
+	{
+		global $admin_userdata;
+		$json_result = Customers::getLocal($admin_userdata, array(
+			'loginname' => 'test1'
+		))->get();
+		$customer_userdata = json_decode($json_result, true)['data'];
+
+		$data = [
+			'email_part' => 'a72.";rcpt=\'@victim.test\';#"',
+			'domain' => 'test2.local'
+		];
+		try {
+			Emails::getLocal($customer_userdata, $data)->add();
+			$this->fail('email address with quoted local-part was created');
+		} catch (Exception $e) {
+			$this->assertStringContainsString('contains invalid characters or is incomplete', $e->getMessage());
+		}
+		$this->assertEquals(1, json_decode(Emails::getLocal($customer_userdata)->listingCount(), true)['data']);
+	}
+
 	public function testAdminEmailsAdd()
 	{
 		global $admin_userdata;
