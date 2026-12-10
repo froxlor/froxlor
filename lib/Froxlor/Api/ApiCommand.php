@@ -251,6 +251,23 @@ abstract class ApiCommand extends ApiParameter
 	}
 
 	/**
+	 * make sure the given (already executed) statement did change/remove the entry it was meant for.
+	 * Concurrent requests all read the same entry first, but only the one which actually
+	 * changes/removes it may go on and adjust the resource-usage of the customer.
+	 *
+	 * @param \PDOStatement $stmt
+	 * @param string $subject description of the entry for the error-message
+	 *
+	 * @throws Exception
+	 */
+	protected function requireAffectedRow(\PDOStatement $stmt, string $subject)
+	{
+		if ($stmt->rowCount() < 1) {
+			throw new Exception($subject . " has been changed or deleted by another request in the meantime", 409);
+		}
+	}
+
+	/**
 	 * return SQL when parameter $sql_search is given via API
 	 *
 	 * @param array $sql_search

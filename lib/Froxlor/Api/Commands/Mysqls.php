@@ -580,6 +580,8 @@ class Mysqls extends ApiCommand implements ResourceEntity
 			"id" => $id,
 			"customerid" => $customer['customerid']
 		], true, true);
+		// concurrent requests must not go on and reduce the usage more than once
+		$this->requireAffectedRow($stmt, "Database '" . $result['databasename'] . "'");
 
 		// get needed customer info to reduce the mysql-usage-counter by one
 		$mysql_used = $customer['mysqls_used'];

@@ -282,6 +282,7 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 		]);
 		$id = $result['id'];
 
+		$destination = $result['destination'];
 		$result['destination'] = explode(' ', $result['destination'] ?? '');
 		if (self::isForwarder($result, $forwarderid)) {
 			// get needed customer info to reduce the email-forwarder-counter by one
@@ -292,17 +293,20 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 			unset($result['destination'][$forwarderid]);
 			// rebuild destination-string
 			$result['destination'] = implode(' ', $result['destination']);
-			// update in DB
+			// update in DB, but only if the destinations are still the ones the forwarder was
+			// removed from, concurrent requests must not reduce the usage more than once
 			$stmt = Database::prepare("
 				UPDATE `" . TABLE_MAIL_VIRTUAL . "` SET `destination` = :dest
-				WHERE `customerid`= :cid AND `id`= :id
+				WHERE `customerid`= :cid AND `id`= :id AND `destination` <=> :old_dest
 			");
 			$params = [
 				"dest" => FileDir::makeCorrectDestination($result['destination']),
 				"cid" => $customer['customerid'],
-				"id" => $id
+				"id" => $id,
+				"old_dest" => $destination
 			];
 			Database::pexecute($stmt, $params, true, true);
+			$this->requireAffectedRow($stmt, "Email address '" . $result['email_full'] . "'");
 
 			// update customer usage
 			Customers::decreaseUsage($customer['customerid'], 'email_forwarders_used');

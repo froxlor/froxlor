@@ -1255,6 +1255,8 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			"customerid" => $customer['customerid'],
 			"id" => $id
 		], true, true);
+		// concurrent requests must not go on and reduce the usage more than once
+		$this->requireAffectedRow($stmt, "Domain '" . $result['domain'] . "'");
 
 		// remove connections to ips and domainredirects
 		$del_stmt = Database::prepare("

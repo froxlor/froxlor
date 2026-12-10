@@ -529,11 +529,10 @@ class Emails extends ApiCommand implements ResourceEntity
 		$customer = $this->getCustomerData();
 		$this->checkRecordOwner($customer, $result);
 
-		// check for forwarders
-		$number_forwarders = 0;
+		// the destinations the address is expected to have when it gets deleted
+		$destination = $result['destination'];
 		if ($result['destination'] != '') {
 			$result['destination'] = explode(' ', $result['destination']);
-			$number_forwarders = count($result['destination']);
 		}
 		// check whether this address is an account
 		if ($result['popaccountid'] != 0) {
@@ -543,18 +542,31 @@ class Emails extends ApiCommand implements ResourceEntity
 				'customerid' => $customer['customerid'],
 				'delete_userfiles' => $delete_userfiles
 			]);
-			$number_forwarders--;
+			// the account is removed from the destinations now
+			$current = $this->apiCall('Emails.get', [
+				'id' => $id
+			]);
+			$destination = $current['destination'];
 		}
 
-		// decrease forwarder counter
-		Customers::decreaseUsage($customer['customerid'], 'email_forwarders_used', '', $number_forwarders);
-
-		// delete address
-		$stmt = Database::prepare("DELETE FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `customerid`= :customerid AND `id`= :id");
+		// delete address, but only if it still has the destinations the forwarder-counter
+		// is reduced by, concurrent requests must not reduce the usage more than once
+		$stmt = Database::prepare("
+			DELETE FROM `" . TABLE_MAIL_VIRTUAL . "`
+			WHERE `customerid`= :customerid AND `id`= :id AND `destination` <=> :destination
+		");
 		Database::pexecute($stmt, [
 			"customerid" => $customer['customerid'],
-			"id" => $id
+			"id" => $id,
+			"destination" => $destination
 		], true, true);
+		$this->requireAffectedRow($stmt, "Email address '" . $result['email_full'] . "'");
+
+		// decrease forwarder counter
+		$number_forwarders = count(array_filter(explode(' ', (string)$destination), function ($entry) {
+			return trim($entry) != '';
+		}));
+		Customers::decreaseUsage($customer['customerid'], 'email_forwarders_used', '', $number_forwarders);
 		Customers::decreaseUsage($customer['customerid'], 'emails_used');
 
 		$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_WARNING, "[API] deleted email address '" . $result['email_full'] . "'");

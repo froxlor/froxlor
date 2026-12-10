@@ -411,6 +411,7 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 		$quota = Validate::validate($quota, 'email_quota', '/^\d+$/', 'vmailquotawrong', [], true);
 
 		$upd_query = "";
+		$quota_changed = false;
 		$upd_params = [
 			"id" => $result['popaccountid'],
 			"cid" => $customer['customerid']
@@ -451,6 +452,7 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 				}
 				$upd_query .= "`quota` = :quota";
 				$upd_params['quota'] = $quota;
+				$quota_changed = true;
 			}
 		} else {
 			// disable
@@ -477,11 +479,21 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 
 		// build update query
 		if (!empty($upd_query)) {
+			// a changed quota is only stored if the account still has the quota the difference
+			// in usage is calculated from, concurrent requests must not adjust the usage more than once
+			$upd_where = "";
+			if ($quota_changed) {
+				$upd_where = " AND `quota` = :old_quota";
+				$upd_params['old_quota'] = (int)$result['quota'];
+			}
 			$upd_stmt = Database::prepare("
-				UPDATE `" . TABLE_MAIL_USERS . "` SET " . $upd_query . " WHERE `id` = :id AND `customerid`= :cid
+				UPDATE `" . TABLE_MAIL_USERS . "` SET " . $upd_query . " WHERE `id` = :id AND `customerid`= :cid" . $upd_where . "
 			");
 			try {
 				Database::pexecute($upd_stmt, $upd_params, true, true);
+				if ($quota_changed) {
+					$this->requireAffectedRow($upd_stmt, "Email account of '" . $result['email_full'] . "'");
+				}
 			} catch (Exception $e) {
 				if ($quota_increase > 0) {
 					Customers::decreaseUsage($customer['customerid'], 'email_quota_used', '', $quota_increase);
@@ -567,14 +579,17 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 		$customer = $this->getCustomerData();
 		$this->checkRecordOwner($customer, $result);
 
-		// delete entry
+		// delete entry, but only if it still has the quota the usage is reduced by,
+		// concurrent requests must not reduce the usage more than once
 		$stmt = Database::prepare("
-			DELETE FROM `" . TABLE_MAIL_USERS . "` WHERE `customerid`= :cid AND `id`= :id
+			DELETE FROM `" . TABLE_MAIL_USERS . "` WHERE `customerid`= :cid AND `id`= :id AND `quota` = :quota
 		");
 		Database::pexecute($stmt, [
 			"cid" => $customer['customerid'],
-			"id" => $result['popaccountid']
+			"id" => $result['popaccountid'],
+			"quota" => (int)$result['quota']
 		], true, true);
+		$this->requireAffectedRow($stmt, "Email account of '" . $result['email_full'] . "'");
 
 		// update mail-virtual entry
 		$result['destination'] = str_replace($result['email_full'], '', $result['destination']);

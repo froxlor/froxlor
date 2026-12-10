@@ -666,7 +666,22 @@ class Ftps extends ApiCommand implements ResourceEntity
 			$customer_data = $this->getUserData();
 		}
 
-		// add usage of this ftp-user to main-ftp user of customer if different
+		if ($result['username'] == $customer_data['loginname']) {
+			// do not allow removing default ftp-account
+			Response::standardError('ftp_cantdeletemainaccount', '', true);
+		}
+
+		// remove user itself, concurrent requests must not go on and reduce the usage more than once
+		$stmt = Database::prepare("
+			DELETE FROM `" . TABLE_FTP_USERS . "` WHERE `customerid` = :customerid AND `id` = :id
+		");
+		Database::pexecute($stmt, [
+			"customerid" => $customer_data['customerid'],
+			"id" => $id
+		], true, true);
+		$this->requireAffectedRow($stmt, "FTP user '" . $result['username'] . "'");
+
+		// add usage of this ftp-user to main-ftp user of customer
 		if ($result['username'] != $customer_data['loginname']) {
 			$stmt = Database::prepare("UPDATE `" . TABLE_FTP_USERS . "`
 				SET `up_count` = `up_count` + :up_count,
@@ -683,24 +698,12 @@ class Ftps extends ApiCommand implements ResourceEntity
 				"username" => $customer_data['loginname']
 			];
 			Database::pexecute($stmt, $params, true, true);
-		} else {
-			// do not allow removing default ftp-account
-			Response::standardError('ftp_cantdeletemainaccount', '', true);
 		}
 
 		// remove all quotatallies
 		$stmt = Database::prepare("DELETE FROM `" . TABLE_FTP_QUOTATALLIES . "` WHERE `name` = :name");
 		Database::pexecute($stmt, [
 			"name" => $result['username']
-		], true, true);
-
-		// remove user itself
-		$stmt = Database::prepare("
-			DELETE FROM `" . TABLE_FTP_USERS . "` WHERE `customerid` = :customerid AND `id` = :id
-		");
-		Database::pexecute($stmt, [
-			"customerid" => $customer_data['customerid'],
-			"id" => $id
 		], true, true);
 
 		// update ftp-groups
