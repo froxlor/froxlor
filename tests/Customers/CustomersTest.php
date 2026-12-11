@@ -274,11 +274,15 @@ class CustomersTest extends TestCase
 	public function testAdminCustomerUpdateDeactivate()
 	{
 		global $admin_userdata;
+		Database::query("DELETE FROM `" . TABLE_PANEL_TASKS . "` WHERE `type` = '" . \Froxlor\Cron\TaskId::REBUILD_NSSUSERS . "'");
 		// get customer
 		Customers::getLocal($admin_userdata, array(
 			'id' => 1,
 			'deactivated' => 1
 		))->update();
+		// the system-users of the customer have to be locked (libnss-extrausers)
+		$task = Database::query("SELECT COUNT(*) AS `cnt` FROM `" . TABLE_PANEL_TASKS . "` WHERE `type` = '" . \Froxlor\Cron\TaskId::REBUILD_NSSUSERS . "'")->fetch(\PDO::FETCH_ASSOC);
+		$this->assertEquals(1, $task['cnt']);
 
 		// get customer and check results
 		$json_result = Customers::getLocal($admin_userdata, array(
@@ -554,11 +558,15 @@ class CustomersTest extends TestCase
 			'new_customer_password' => 'h0lYmo1y'
 		];
 		Customers::getLocal($admin_userdata, $data)->add();
+		Database::query("DELETE FROM `" . TABLE_PANEL_TASKS . "` WHERE `type` = '" . \Froxlor\Cron\TaskId::REBUILD_NSSUSERS . "'");
 		$json_result = Customers::getLocal($admin_userdata, array(
 			'loginname' => 'test2'
 		))->delete();
 		$result = json_decode($json_result, true)['data'];
 		$this->assertEquals('test2', $result['loginname']);
+		// the system-users of the customer have to be removed (libnss-extrausers)
+		$task = Database::query("SELECT COUNT(*) AS `cnt` FROM `" . TABLE_PANEL_TASKS . "` WHERE `type` = '" . \Froxlor\Cron\TaskId::REBUILD_NSSUSERS . "'")->fetch(\PDO::FETCH_ASSOC);
+		$this->assertEquals(1, $task['cnt']);
 	}
 
 	public function testAdminCustomersUnlock()

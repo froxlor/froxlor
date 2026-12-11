@@ -1551,6 +1551,8 @@ class Customers extends ApiCommand implements ResourceEntity
 
 				$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_NOTICE, "[API] " . ($deactivated ? 'deactivated' : 'reactivated') . " user '" . $result['loginname'] . "'");
 				Cronjob::inserttask(TaskId::REBUILD_VHOST);
+				// the system-users of the customer are locked/unlocked
+				Cronjob::inserttask(TaskId::REBUILD_NSSUSERS);
 			}
 
 			// Disable or enable POP3 Login for customers Mail Accounts
@@ -1796,6 +1798,7 @@ class Customers extends ApiCommand implements ResourceEntity
 			// update all users with a valid shell to have /bin/false (disable shell)
 			$ftp_upd_stmt = Database::prepare("UPDATE `" . TABLE_FTP_USERS . "` SET `shell` = '/bin/false' WHERE `customerid` = :cid");
 			Database::pexecute($ftp_upd_stmt, ['cid' => (int)$result['customerid']]);
+			Cronjob::inserttask(TaskId::REBUILD_NSSUSERS);
 		}
 
 		$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_NOTICE, "[API] edited user '" . $result['loginname'] . "'");
@@ -2056,6 +2059,9 @@ class Customers extends ApiCommand implements ResourceEntity
 				// insert task to remove the customers files from the filesystem
 				Cronjob::inserttask(TaskId::DELETE_CUSTOMER_FILES, $result['loginname']);
 			}
+
+			// remove the system-users of the customer
+			Cronjob::inserttask(TaskId::REBUILD_NSSUSERS);
 
 			// Using filesystem - quota, insert a task which cleans the filesystem - quota
 			Cronjob::inserttask(TaskId::CREATE_QUOTA);
