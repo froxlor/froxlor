@@ -533,6 +533,13 @@ if (Froxlor::isFroxlorVersion('2.3.18')) {
 		Update::lastStepStatus(0);
 	}
 
+	if (Settings::Get('system.leecc') == '256') {
+		// acme.sh refuses to issue ec-256 certificates without --force
+		Update::showUpdateStep("Switching ECC key-size for Let's Encrypt certificates from ec-256 to ec-384");
+		Settings::Set('system.leecc', '384');
+		Update::lastStepStatus(0);
+	}
+
 	Update::showUpdateStep("Updating from 2.3.18 to 2.3.19", false);
 	Froxlor::updateToVersion('2.3.19');
 }

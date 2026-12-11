@@ -226,7 +226,6 @@ return [
 					'default' => '0',
 					'select_var' => [
 						'0' => '-',
-						'256' => 'ec-256',
 						'384' => 'ec-384'
 					],
 					'save_method' => 'storeSettingField',
