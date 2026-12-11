@@ -510,3 +510,29 @@ if (Froxlor::isDatabaseVersion('202611300')) {
 
 	Froxlor::updateToDbVersion('202612020');
 }
+
+if (Froxlor::isFroxlorVersion('2.3.18')) {
+	Update::showUpdateStep("Checking for email-addresses with a quoted local-part");
+	// such addresses could add own rules to the antispam-configuration (GHSA-6vg8-hpgg-hg7r),
+	// they cannot be created anymore and are written safely from now on
+	$quoted = [];
+	$quoted_stmt = Database::query("
+		SELECT v.`email_full`, c.`loginname` FROM `" . TABLE_MAIL_VIRTUAL . "` v
+		LEFT JOIN `" . TABLE_PANEL_CUSTOMERS . "` c ON c.`customerid` = v.`customerid`
+		WHERE v.`email_full` LIKE '%\"%'
+	");
+	while ($row = $quoted_stmt->fetch(\PDO::FETCH_ASSOC)) {
+		$quoted[] = $row['email_full'] . ' (customer ' . ($row['loginname'] ?? 'unknown') . ')';
+	}
+	if (Settings::Get('antispam.activated') == '1') {
+		\Froxlor\System\Cronjob::inserttask(\Froxlor\Cron\TaskId::REBUILD_RSPAMD);
+	}
+	if (!empty($quoted)) {
+		Update::lastStepStatus(1, 'found ' . count($quoted) . ' address(es)', 'The following email-addresses have a quoted local-part, which could be used to manipulate the antispam-configuration of other customers. Please check and remove them: ' . implode(', ', $quoted));
+	} else {
+		Update::lastStepStatus(0);
+	}
+
+	Update::showUpdateStep("Updating from 2.3.18 to 2.3.19", false);
+	Froxlor::updateToVersion('2.3.19');
+}
