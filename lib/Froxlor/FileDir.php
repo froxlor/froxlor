@@ -315,14 +315,15 @@ class FileDir
 						// from here on only use the resolved path
 						$target = $real_target;
 					}
-					// place index
+					self::safe_exec('chown -hR ' . (int)$uid . ':' . (int)$gid . ' -- ' . escapeshellarg($target));
+					// place index - after the chown and with the rights of the user: the new
+					// directory could be moved away and replaced by a link at any time
 					if ($placeindex) {
 						$loginname = Customer::getLoginNameByUid($uid);
 						if ($loginname !== false) {
-							self::storeDefaultIndex($loginname, $target . '/', null);
+							self::storeDefaultIndex($loginname, $target . '/', null, false, (int)$uid, (int)$gid);
 						}
 					}
-					self::safe_exec('chown -hR ' . (int)$uid . ':' . (int)$gid . ' -- ' . escapeshellarg($target));
 				}
 			}
 			return true;
@@ -593,6 +594,9 @@ class FileDir
 	 * @param string $destination path where to create the file
 	 * @param object $logger FroxlorLogger object
 	 * @param bool $force force creation whatever the settings say (needed for task #2, create new user)
+	 * @param int $uid if given (with $gid), the file is written with the rights of that user, to be used
+	 *                 whenever the destination is (or is below) a directory the customer can write to
+	 * @param int $gid
 	 *
 	 * @return void
 	 * @throws Exception
@@ -601,7 +605,9 @@ class FileDir
 		string $loginname,
 		string $destination,
 		       $logger = null,
-		bool   $force = false
+		bool   $force = false,
+		int    $uid = 0,
+		int    $gid = 0
 	)
 	{
 		if ($force || (int)Settings::Get('system.store_index_file_subs') == 1) {
@@ -630,9 +636,15 @@ class FileDir
 				// replaceVariables
 				$htmlcontent = PhpHelper::replaceVariables($template['value'], $replace_arr);
 				$indexhtmlpath = self::makeCorrectFile($destination . '/index.' . $template['file_extension']);
-				$index_html_handler = fopen($indexhtmlpath, 'w');
-				fwrite($index_html_handler, $htmlcontent);
-				fclose($index_html_handler);
+				if ($uid > 0 && $gid > 0) {
+					if (!self::writeFileAs($indexhtmlpath, $htmlcontent, 0644, $uid, $gid) && $logger !== null) {
+						$logger->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'Unable to write ' . escapeshellarg($indexhtmlpath));
+					}
+				} else {
+					$index_html_handler = fopen($indexhtmlpath, 'w');
+					fwrite($index_html_handler, $htmlcontent);
+					fclose($index_html_handler);
+				}
 				if ($logger !== null) {
 					$logger->logAction(
 						FroxlorLogger::CRON_ACTION,
@@ -649,7 +661,11 @@ class FileDir
 						'Running: cp -a ' . Froxlor::getInstallDir() . '/templates/misc/standardcustomer/* ' . escapeshellarg($destination)
 					);
 				}
-				self::safe_exec('cp -a ' . Froxlor::getInstallDir() . '/templates/misc/standardcustomer/* ' . escapeshellarg($destination));
+				if ($uid > 0 && $gid > 0) {
+					self::publishDir(Froxlor::getInstallDir() . '/templates/misc/standardcustomer/', $destination, $uid, $gid);
+				} else {
+					self::safe_exec('cp -a ' . Froxlor::getInstallDir() . '/templates/misc/standardcustomer/* ' . escapeshellarg($destination));
+				}
 			}
 		}
 	}

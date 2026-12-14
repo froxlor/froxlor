@@ -80,137 +80,120 @@ class SshKeys
 		}
 
 		foreach ($groups as $authkeysfile => $group) {
-			// representative user for logging/isStillContained()/chmod+chown - uid/gid are
-			// the same for every ftp-user of a customer, regardless of which one this is
+			// representative user for logging and uid/gid - both are the same for every
+			// ftp-user of a customer, regardless of which one this is
 			$usr = $group['users'][0];
-			$cronlog->logAction(FroxlorLogger::CRON_ACTION, LOG_NOTICE, 'Creating file ' . $authkeysfile);
-
-			// re-check immediately before every sensitive filesystem operation below: the
-			// customer controls their own homedir until this cron runs, and a symlink
-			// swapped in after the check above (or between two of the checks below) would
-			// otherwise redirect the write. This narrows the TOCTOU window per operation but,
-			// without fd-pinning (openat2(RESOLVE_NO_SYMLINKS)/O_NOFOLLOW - not available in
-			// PHP), does not close it completely.
-			if (!self::isStillContained($usr, $authkeysfile, $cronlog)) {
+			if ((int)$usr['uid'] <= 0 || (int)$usr['gid'] <= 0) {
+				$cronlog->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'SshKeys: user ' . $usr['username'] . ' has no valid uid/gid, skipping');
 				continue;
 			}
-			// remove all entries with 'froxlor:id=...'
-			self::removeFroxlorKeys($authkeysfile, $cronlog);
 			// get keys of every ftp-user sharing this file
 			$placeholders = implode(',', array_fill(0, count($group['ftp_user_ids']), '?'));
 			$sshkeys_sel_stmt = Database::prepare("
 				SELECT `id`, `ssh_pubkey` FROM `" . TABLE_PANEL_USER_SSHKEYS . "` WHERE `ftp_user_id` IN (" . $placeholders . ") AND `customerid` = ?
 			");
 			Database::pexecute($sshkeys_sel_stmt, array_merge($group['ftp_user_ids'], [$group['customerid']]));
-			if ($sshkeys_sel_stmt->rowCount() > 0) {
-				if (!self::isStillContained($usr, $authkeysfile, $cronlog)) {
-					continue;
-				}
-				if (!file_exists(dirname($authkeysfile))) {
-					@mkdir(dirname($authkeysfile), 0700);
-				}
-				if (!file_exists($authkeysfile)) {
-					@touch($authkeysfile);
-				}
+			$sshkeys = $sshkeys_sel_stmt->fetchAll(PDO::FETCH_ASSOC);
 
-				while ($sshkey = $sshkeys_sel_stmt->fetch(PDO::FETCH_ASSOC)) {
-					// normalize: Algo + Base64 part (remove comment)
-					$parts = preg_split('/\s+/', trim($sshkey['ssh_pubkey']), 3);
-					if (count($parts) < 2) {
-						// Invalid public key format
-						continue;
-					}
-					$normalized = $parts[0] . ' ' . $parts[1];
-
-					// Datei lesen (falls sie schon existiert)
-					$existing = [];
-					if (file_exists($authkeysfile)) {
-						$lines = file($authkeysfile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-						foreach ($lines as $line) {
-							$lineParts = preg_split('/\s+/', trim($line), 3);
-							if (count($lineParts) >= 2) {
-								$existing[] = $lineParts[0] . ' ' . $lineParts[1];
-							}
-						}
-					}
-
-					// does the key exist already?
-					if (in_array($normalized, $existing, true)) {
-						// skip
-						continue;
-					}
-
-					if (!self::isStillContained($usr, $authkeysfile, $cronlog)) {
-						continue 2;
-					}
-
-					// add key
-					$cronlog->logAction(FroxlorLogger::CRON_ACTION, LOG_NOTICE, 'Adding ssh-key for user ' . $usr['username']);
-					file_put_contents($authkeysfile, trim($sshkey['ssh_pubkey']) . " froxlor:id=" . $sshkey['id'] . "\n", FILE_APPEND | LOCK_EX);
-				}
+			$cronlog->logAction(FroxlorLogger::CRON_ACTION, LOG_NOTICE, 'Updating file ' . $authkeysfile . ' (' . count($sshkeys) . ' ssh-key(s) for user ' . $usr['username'] . ')');
+			if (!self::writeAuthorizedKeys($authkeysfile, $sshkeys, (int)$usr['uid'], (int)$usr['gid'])) {
+				$cronlog->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'SshKeys: unable to update "' . $authkeysfile . '"');
 			}
-			if (!self::isStillContained($usr, $authkeysfile, $cronlog)) {
-				continue;
-			}
-			@chmod(dirname($authkeysfile), 0700);
-			@chown(dirname($authkeysfile), $usr['uid']);
-			@chgrp(dirname($authkeysfile), $usr['gid']);
-			@chmod($authkeysfile, 0600);
-			@chown($authkeysfile, $usr['uid']);
-			@chgrp($authkeysfile, $usr['gid']);
 		}
 	}
 
 	/**
-	 * Re-runs the symlink-containment check for the given user's .ssh directory and
-	 * authorized_keys file. See the comment at the call sites in generateFiles(): this
-	 * narrows but does not fully close the TOCTOU window between check and use.
+	 * Rebuilds an authorized_keys file: entries which are not managed by froxlor are kept,
+	 * all entries tagged with 'froxlor:id=...' are replaced by the given keys.
+	 *
+	 * The file is located in the home of the customer who can swap the file, the .ssh folder
+	 * or any other part of the path for a symlink at any time. No check can prevent that
+	 * from happening right after it, so everything in here (reading too) is done with the
+	 * rights of the customer: whatever is placed there, it only leads to what the customer
+	 * could read or write anyway. Nothing is chown'ed by name, the file is created by the
+	 * user itself and moved into place, see FileDir::writeFileAs().
+	 *
+	 * @param string $authkeysfile
+	 * @param array $sshkeys rows with 'id' and 'ssh_pubkey'
+	 * @param int $uid
+	 * @param int $gid
+	 *
+	 * @return bool
 	 */
-	private static function isStillContained(array $usr, string $authkeysfile, &$cronlog): bool
+	public static function writeAuthorizedKeys(string $authkeysfile, array $sshkeys, int $uid, int $gid): bool
 	{
+		if ($uid <= 0 || $gid <= 0) {
+			// never as root
+			return false;
+		}
 		try {
-			$userHomeDir = FileDir::makeCorrectDir($usr['homedir'] . '/.ssh', $usr['homedir']);
-			FileDir::makeCorrectFile($userHomeDir . '/authorized_keys', $usr['homedir']);
-			return true;
+			return (bool)FileDir::runAsUser($uid, $gid, function () use ($authkeysfile, $sshkeys) {
+				$sshdir = dirname($authkeysfile);
+				$current = false;
+				if (is_file($authkeysfile)) {
+					$current = @file_get_contents($authkeysfile);
+					if ($current === false && !is_link($authkeysfile)) {
+						// unreadable for its user: do not lose the entries in there
+						return false;
+					}
+				}
+
+				// keep existing entries which are not managed by froxlor
+				$lines = [];
+				$existing = [];
+				if ($current !== false) {
+					foreach (preg_split('/\r\n|\r|\n/', $current) as $line) {
+						$trim = trim($line);
+						if (empty($trim) || preg_match('/\bfroxlor:id=(.+)/', $trim)) {
+							continue;
+						}
+						$lines[] = $line;
+						$lineParts = preg_split('/\s+/', $trim, 3);
+						if (count($lineParts) >= 2) {
+							$existing[] = $lineParts[0] . ' ' . $lineParts[1];
+						}
+					}
+				}
+
+				foreach ($sshkeys as $sshkey) {
+					// normalize: algo + base64 part (remove comment)
+					$parts = preg_split('/\s+/', trim($sshkey['ssh_pubkey']), 3);
+					if (count($parts) < 2) {
+						// invalid public key format
+						continue;
+					}
+					$normalized = $parts[0] . ' ' . $parts[1];
+					if (in_array($normalized, $existing, true)) {
+						// key exists already
+						continue;
+					}
+					$existing[] = $normalized;
+					$lines[] = trim($sshkey['ssh_pubkey']) . " froxlor:id=" . $sshkey['id'];
+				}
+
+				if (empty($lines)) {
+					// nothing left, remove the file (a link gets removed, not its target)
+					if (is_file($authkeysfile) || is_link($authkeysfile)) {
+						@unlink($authkeysfile);
+					}
+					return true;
+				}
+
+				if (!is_dir($sshdir) && !@mkdir($sshdir, 0700)) {
+					return false;
+				}
+				// we are not privileged here, a link only leads to what the user could chmod anyway
+				@chmod($sshdir, 0700);
+
+				$content = implode("\n", $lines) . "\n";
+				if ($current === $content && !is_link($authkeysfile)) {
+					@chmod($authkeysfile, 0600);
+					return true;
+				}
+				return FileDir::writeFileAs($authkeysfile, $content, 0600);
+			});
 		} catch (Exception $e) {
-			$cronlog->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'SshKeys: path for user ' . $usr['username'] . ' is unsafe, skipping: ' . $e->getMessage());
 			return false;
 		}
-	}
-
-	private static function removeFroxlorKeys(string $authFile, &$cronlog): bool
-	{
-		if (!file_exists($authFile)) {
-			return false;
-		}
-
-		$lines = file($authFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-		$newLines = [];
-
-		foreach ($lines as $line) {
-			// kill whitespaces
-			$trim = trim($line);
-
-			// if comment 'froxlor:id=' skip line
-			$matches = [];
-			if (preg_match('/\bfroxlor:id=(.+)/', $trim, $matches)) {
-				$cronlog->logAction(FroxlorLogger::CRON_ACTION, LOG_DEBUG, 'Removing ' . $matches[0]);
-				continue;
-			}
-
-			if (!empty($trim)) {
-				$newLines[] = $line;
-			}
-		}
-
-		// use LOCK_EX to avoid race
-		if (empty($newLines)) {
-			// empty file, we can safely remove it
-			@unlink($authFile);
-		} else {
-			// keep existing (non-froxlor-managed entries)
-			file_put_contents($authFile, implode("\n", $newLines) . "\n", LOCK_EX);
-		}
-		return true;
 	}
 }

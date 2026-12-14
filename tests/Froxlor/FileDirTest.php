@@ -1,4 +1,4 @@
-fix: fcgid starter and php.ini are no longer written/chowned by name as root in the customer-owned config directory (GHSA-c2w8-x85f-wqpc)<?php
+<?php
 use PHPUnit\Framework\TestCase;
 
 use Froxlor\FileDir;
@@ -574,5 +574,39 @@ class FileDirTest extends TestCase
 		$this->assertFileDoesNotExist($this->workdir . 'webalizer.hist');
 		$this->assertFileDoesNotExist($this->workdir . 'link.html');
 		$this->assertFileDoesNotExist($this->outsidedir . 'new.php');
+	}
+
+	/**
+	 * the default index-file for a new directory below the customers home must not be
+	 * written as root: the directory can be replaced by the customer at any time
+	 */
+	public function testStoreDefaultIndexAsUserDoesNotFollowSymlink()
+	{
+		if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+			$this->markTestSkipped('needs to run as root');
+		}
+		$target = $this->outsidedir . 'index.html';
+		file_put_contents($target, 'KEEP');
+		chown($this->workdir, 54321);
+
+		// a link as index-file gets replaced
+		symlink($target, $this->workdir . 'index.html');
+		FileDir::storeDefaultIndex('no-such-customer', $this->workdir, null, true, 54321, 54321);
+		clearstatcache(true);
+		$this->assertFalse(is_link($this->workdir . 'index.html'));
+		$this->assertEquals(54321, fileowner($this->workdir . 'index.html'));
+		$this->assertFileEquals(\Froxlor\Froxlor::getInstallDir() . '/templates/misc/standardcustomer/index.html', $this->workdir . 'index.html');
+		$this->assertEquals('KEEP', file_get_contents($target));
+		$this->assertEquals(0, fileowner($target));
+
+		// the directory itself swapped for a link to a folder of root: nothing is written there
+		mkdir($this->workdir . 'home');
+		chown($this->workdir . 'home', 54321);
+		symlink(rtrim($this->outsidedir, '/'), $this->workdir . 'home/sub');
+		FileDir::storeDefaultIndex('no-such-customer', $this->workdir . 'home/sub/', null, true, 54321, 54321);
+		clearstatcache(true);
+		$this->assertEquals('KEEP', file_get_contents($target));
+		$this->assertEquals(0, fileowner($target));
+		$this->assertEquals(0, posix_geteuid());
 	}
 }

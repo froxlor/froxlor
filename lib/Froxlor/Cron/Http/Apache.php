@@ -1333,10 +1333,19 @@ class Apache extends HttpConfigBase
 						// symlink to {$givenpath}/cgi-bin
 						// NOTE: symlinks are FILES, so do not append a / here
 						$perlsymlink = FileDir::makeCorrectFile($row_diroptions['path'] . '/cgi-bin');
-						if (!file_exists($perlsymlink)) {
-							FileDir::safe_exec('ln -s ' . escapeshellarg($suexecpath) . ' ' . escapeshellarg($perlsymlink));
+						// the customer can swap any part of this path at any time, so the link is
+						// created with the rights of the customer: it belongs to the customer right
+						// away (no chown by name) and can only be placed where the customer could
+						// place it too
+						try {
+							FileDir::runAsUser((int)$row_diroptions['guid'], (int)$row_diroptions['guid'], function () use ($suexecpath, $perlsymlink) {
+								if (!file_exists($perlsymlink) && !is_link($perlsymlink)) {
+									@symlink($suexecpath, $perlsymlink);
+								}
+							});
+						} catch (Exception $e) {
+							FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'apache::createFileDirOptions: unable to create "' . $perlsymlink . '": ' . $e->getMessage());
 						}
-						FileDir::safe_exec('chown -h ' . escapeshellarg($row_diroptions['guid']) . ':' . escapeshellarg($row_diroptions['guid']) . ' ' . escapeshellarg($perlsymlink));
 					}
 				} else {
 					// if no perl-execution is enabled but the workaround is,
@@ -1346,9 +1355,15 @@ class Apache extends HttpConfigBase
 						$suexecpath = FileDir::makeCorrectDir(Settings::Get('perl.suexecpath') . '/' . $loginname . '/' . md5($row_diroptions['path']) . '/');
 						$perlsymlink = FileDir::makeCorrectFile($row_diroptions['path'] . '/cgi-bin');
 
-						// remove symlink
-						if (file_exists($perlsymlink)) {
-							FileDir::safe_exec('rm -f ' . escapeshellarg($perlsymlink));
+						// remove our symlink, with the rights of the customer (see above)
+						try {
+							FileDir::runAsUser((int)$row_diroptions['guid'], (int)$row_diroptions['guid'], function () use ($suexecpath, $perlsymlink) {
+								if (is_link($perlsymlink) && rtrim((string)readlink($perlsymlink), '/') == rtrim($suexecpath, '/')) {
+									@unlink($perlsymlink);
+								}
+							});
+						} catch (Exception $e) {
+							FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'apache::createFileDirOptions: unable to remove "' . $perlsymlink . '": ' . $e->getMessage());
 						}
 						// remove folder in suexec-path
 						if (file_exists($suexecpath)) {
