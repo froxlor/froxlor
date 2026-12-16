@@ -18,7 +18,12 @@ class ApacheErrorDocumentTest extends TestCase
 		global $admin_userdata;
 
 		$customer = json_decode(Customers::getLocal($admin_userdata, ['loginname' => 'test1'])->get(), true)['data'];
-		$path = $customer['documentroot'] . 'errdoctest/';
+		// use an existing home, /var/customers/ can only be created by root
+		$homedir = sys_get_temp_dir() . '/frx_errdoctest_' . uniqid() . '/';
+		$path = $homedir . 'errdoctest/';
+		mkdir($path, 0755, true);
+		$upd_stmt = Database::prepare("UPDATE `" . TABLE_PANEL_CUSTOMERS . "` SET `documentroot` = :docroot WHERE `customerid` = :cid");
+		Database::pexecute($upd_stmt, ['docroot' => $homedir, 'cid' => $customer['customerid']]);
 		$stmt = Database::prepare("
 			INSERT INTO `" . TABLE_PANEL_HTACCESS . "` SET `customerid` = :cid, `path` = :path,
 			`error404path` = :e404, `error403path` = :e403, `error500path` = :e500
@@ -42,6 +47,8 @@ class ApacheErrorDocumentTest extends TestCase
 			$config = implode("\n", $property->getValue($apache));
 		} finally {
 			Database::query("DELETE FROM `" . TABLE_PANEL_HTACCESS . "` WHERE `id` = '" . (int)$id . "'");
+			Database::pexecute($upd_stmt, ['docroot' => $customer['documentroot'], 'cid' => $customer['customerid']]);
+			exec('rm -rf ' . escapeshellarg($homedir));
 		}
 
 		$this->assertStringContainsString('<Directory "' . $path . '">', $config);
