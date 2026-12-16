@@ -1198,6 +1198,27 @@ class Apache extends HttpConfigBase
 	}
 
 	/**
+	 * Returns the value for the ErrorDocument directive of a customers directory-option. The
+	 * stored value is validated again as it might have been saved before the validation in
+	 * DirOptions got stricter.
+	 *
+	 * @param string $value string in double-quotes, URL or path
+	 *
+	 * @return string|null null if the value must not be written to the configuration
+	 */
+	private static function getErrorDocumentValue(string $value): ?string
+	{
+		if (substr($value, 0, 1) == '"') {
+			return Validate::isErrorDocumentString($value) ? $value : null;
+		}
+		// spaces are already escaped by makeCorrectFile()
+		if (!Validate::isWebserverConfigSafe(str_replace('\\ ', '', $value))) {
+			return null;
+		}
+		return Validate::validateUrl($value) ? $value : '"' . FileDir::makeCorrectFile($value) . '"';
+	}
+
+	/**
 	 * We compose the diroption entries for the paths
 	 */
 	public function createFileDirOptions()
@@ -1291,11 +1312,10 @@ class Apache extends HttpConfigBase
 				];
 				foreach ($statusCodes as $statusCode) {
 					if (isset($row_diroptions['error' . $statusCode . 'path']) && $row_diroptions['error' . $statusCode . 'path'] != '') {
-						$defhandler = $row_diroptions['error' . $statusCode . 'path'];
-						if (!Validate::validateUrl($defhandler)) {
-							if (substr($defhandler, 0, 1) != '"' && substr($defhandler, -1, 1) != '"') {
-								$defhandler = '"' . FileDir::makeCorrectFile($defhandler) . '"';
-							}
+						$defhandler = self::getErrorDocumentValue($row_diroptions['error' . $statusCode . 'path']);
+						if ($defhandler === null) {
+							FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'apache::createFileDirOptions: skipping unsafe ErrorDocument ' . $statusCode . ' for "' . $row_diroptions['path'] . '"');
+							continue;
 						}
 						$this->diroptions_data[$diroptions_filename] .= '  ErrorDocument ' . $statusCode . ' ' . $defhandler . "\n";
 					}

@@ -216,6 +216,20 @@ class Validate
 	}
 
 	/**
+	 * Returns whether the given value is a string (enclosed in double-quotes) which can be
+	 * used as ErrorDocument. Apache evaluates these strings as expression, '%{' starts a
+	 * variable or function there (e.g. %{file:/path}) and cannot be escaped.
+	 *
+	 * @param string $value including the enclosing double-quotes
+	 *
+	 * @return bool
+	 */
+	public static function isErrorDocumentString(string $value): bool
+	{
+		return preg_match('/^"[^\r\n\t\f\0"$\\\\]+"$/D', $value) === 1 && strpos($value, '%{') === false;
+	}
+
+	/**
 	 * Returns whether a URL is in a correct format or not
 	 *
 	 * @param string $url URL to be tested

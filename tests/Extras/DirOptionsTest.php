@@ -265,8 +265,42 @@ class DirOptionsTest extends TestCase
 			['error403path', 'https://www.froxlor.org/$host'],
 			['error403path', 'https://www.froxlor.org/a;b'],
 			['error500path', '"costs $uri"'],
-			['error500path', '"ends with backslash\\"']
+			['error500path', '"ends with backslash\\"'],
+			// GHSA-36qp-7whx-c3qh, apache evaluates expressions in these strings
+			['error404path', '"%{file:/var/customers/webs/other/wp-config.php}"'],
+			['error403path', '"%%{file:/etc/passwd}"'],
+			['error500path', '"text %{HTTP_HOST}"'],
+			['error404path', '/%{file:/etc/passwd}']
 		];
+	}
+
+	public function testCustomerDirOptionsAddErrorDocumentString()
+	{
+		global $admin_userdata;
+
+		$json_result = Customers::getLocal($admin_userdata, array(
+			'loginname' => 'test1'
+		))->get();
+		$customer_userdata = json_decode($json_result, true)['data'];
+
+		$json_result = DirOptions::getLocal($customer_userdata, [
+			'path' => '/teststring',
+			'error404path' => '"<b>100% gone</b> {sorry}"'
+		])->add();
+		$result = json_decode($json_result, true)['data'];
+		$this->assertEquals('"<b>100% gone</b> {sorry}"', $result['error404path']);
+
+		// same validation when updating
+		try {
+			DirOptions::getLocal($customer_userdata, [
+				'id' => $result['id'],
+				'error404path' => '"%{file:/etc/passwd}"'
+			])->update();
+			$this->fail('expression accepted on update');
+		} catch (Exception $e) {
+			$this->assertStringContainsString('The value given as ErrorDocument', $e->getMessage());
+		}
+		DirOptions::getLocal($customer_userdata, ['id' => $result['id']])->delete();
 	}
 
 	public function testCustomerDirOptionsAddMalformedInvalid()

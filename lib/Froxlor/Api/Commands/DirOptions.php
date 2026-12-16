@@ -180,9 +180,8 @@ class DirOptions extends ApiCommand implements ResourceEntity
 					if (!Validate::isWebserverConfigSafe(str_replace('\\ ', '', $errdoc))) {
 						Response::standardError('invaliderrordocumentvalue', '', $throw_exception);
 					}
-				} elseif (preg_match('/^"([^\r\n\t\f\0"$\\\\]+)"$/', $errdoc)) {
-					// a string (check for ending ")
-				} else {
+				} elseif (!Validate::isErrorDocumentString(trim($errdoc))) {
+					// a string (check for ending " and expressions)
 					Response::standardError('invaliderrordocumentvalue', '', $throw_exception);
 				}
 			} elseif (!Validate::isWebserverConfigSafe(trim($errdoc))) {

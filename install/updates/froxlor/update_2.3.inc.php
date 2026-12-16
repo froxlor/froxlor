@@ -533,6 +533,25 @@ if (Froxlor::isFroxlorVersion('2.3.18')) {
 		Update::lastStepStatus(0);
 	}
 
+	Update::showUpdateStep("Checking for error-documents with apache expressions");
+	// such strings could be used to read files of other customers (GHSA-36qp-7whx-c3qh), they
+	// cannot be saved anymore and existing ones are not written to the configuration from now on
+	$errdocs = [];
+	$errdocs_stmt = Database::query("
+		SELECT h.`path`, c.`loginname` FROM `" . TABLE_PANEL_HTACCESS . "` h
+		LEFT JOIN `" . TABLE_PANEL_CUSTOMERS . "` c ON c.`customerid` = h.`customerid`
+		WHERE LOCATE('%{', CONCAT_WS(' ', h.`error404path`, h.`error403path`, h.`error500path`)) > 0
+	");
+	while ($row = $errdocs_stmt->fetch(\PDO::FETCH_ASSOC)) {
+		$errdocs[] = $row['path'] . ' (customer ' . ($row['loginname'] ?? 'unknown') . ')';
+	}
+	\Froxlor\System\Cronjob::inserttask(\Froxlor\Cron\TaskId::REBUILD_VHOST);
+	if (!empty($errdocs)) {
+		Update::lastStepStatus(1, 'found ' . count($errdocs) . ' path-option(s)', 'The error-documents of the following path-options contain apache expressions, which could be used to read files of other customers. They are ignored from now on, please check them: ' . implode(', ', $errdocs));
+	} else {
+		Update::lastStepStatus(0);
+	}
+
 	if (Settings::Get('system.leecc') == '256') {
 		// acme.sh refuses to issue ec-256 certificates without --force
 		Update::showUpdateStep("Switching ECC key-size for Let's Encrypt certificates from ec-256 to ec-384");
