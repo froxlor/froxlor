@@ -895,6 +895,64 @@ class DomainZonesTest extends TestCase
 		$this->assertEquals('dkimtest	18000	IN	CNAME	test._domainkey.myhost.tld.', $entry);
 	}
 
+	/**
+	 *
+	 * @depends testCustomerDomainZonesGetWithDMARCSubdomain
+	 * @dataProvider generatedRecordNames
+	 */
+	public function testAdminDomainZonesAddCnameReplacesGeneratedRecords(string $record)
+	{
+		global $admin_userdata;
+
+		Settings::Set('spf.use_spf', 1, true);
+		Domains::getLocal($admin_userdata, [
+			'domainname' => 'test2.local',
+			'selectserveralias' => '0'
+		])->update();
+
+		$json_result = DomainZones::getLocal($admin_userdata, [
+			'domainname' => 'test2.local',
+			'record' => $record,
+			'type' => 'CNAME',
+			'content' => 'shop.example.com.'
+		])->add();
+		$result = json_decode($json_result, true)['data'];
+
+		// reset for the following tests
+		$json_result = DomainZones::getLocal($admin_userdata, [
+			'domainname' => 'test2.local'
+		])->listing();
+		foreach (json_decode($json_result, true)['data']['list'] as $entry) {
+			if ($entry['record'] == $record) {
+				DomainZones::getLocal($admin_userdata, [
+					'domainname' => 'test2.local',
+					'entry_id' => $entry['id']
+				])->delete();
+			}
+		}
+		Domains::getLocal($admin_userdata, [
+			'domainname' => 'test2.local',
+			'selectserveralias' => '1'
+		])->update();
+		Settings::Set('spf.use_spf', 0, true);
+
+		$found = array_values(array_filter($result, function ($entry) use ($record) {
+			return strpos($entry, $record . "\t") === 0;
+		}));
+		$this->assertEquals([$record . '	18000	IN	CNAME	shop.example.com.'], $found);
+	}
+
+	public function generatedRecordNames(): array
+	{
+		return [
+			'wildcard-alias' => ['*'],
+			'subdomain' => ['mysub2'],
+			'wildcard-alias of a subdomain' => ['*.mysub2'],
+			'dmarc' => ['_dmarc'],
+			'dmarc of a subdomain' => ['_dmarc.mysub2'],
+		];
+	}
+
 	public function testAdminDomainZonesAddNS()
 	{
 		global $admin_userdata;

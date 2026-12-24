@@ -272,26 +272,16 @@ class Dns
 				// use the first NS entry pertaining to the current domain as primary ns
 				$primary_ns = $entry['content'];
 			}
-			// check for CNAME on @, www- or wildcard-Alias and remove A/AAAA record accordingly
-			foreach (['@', 'www', '*'] as $crecord) {
-				if ($entry['type'] == 'CNAME'
-					&& $entry['record'] == '@'
-					&& (array_key_exists(md5($crecord), $required_entries['A']) || array_key_exists(md5($crecord), $required_entries['AAAA']))
-				) {
-					unset($required_entries['A'][md5($crecord)]);
-					unset($required_entries['AAAA'][md5($crecord)]);
-				}
-			}
-			// also allow overriding of auto-generated values (imap,pop3,mail,smtp) if enabled in the settings
-			if (Settings::Get('system.dns_createmailentry')) {
-				foreach (['imap', 'pop3', 'mail', 'smtp'] as $crecord) {
-					if ($entry['type'] == 'CNAME'
-						&& $entry['record'] == $crecord
-						&& (array_key_exists(md5($crecord), $required_entries['A']) || array_key_exists(md5($crecord), $required_entries['AAAA']))
-					) {
-						unset($required_entries['A'][md5($crecord)]);
-						unset($required_entries['AAAA'][md5($crecord)]);
-					}
+			// a CNAME cannot exist next to other records with the same name, so
+			// remove the A/AAAA, SPF and DMARC records we would generate for it
+			if ($entry['type'] == 'CNAME') {
+				unset($required_entries['A'][md5($entry['record'])]);
+				unset($required_entries['AAAA'][md5($entry['record'])]);
+				// special spf required-entry of a subdomain
+				unset($required_entries['TXT'][md5("@SPF@." . $entry['record'])]);
+				// special dmarc required-entry of the domain or a subdomain
+				if ($entry['record'] == '_dmarc' || substr($entry['record'], 0, 7) == '_dmarc.') {
+					unset($required_entries['TXT'][md5("@DMARC@" . substr($entry['record'], 6))]);
 				}
 			}
 			$zonerecords[] = new DnsEntry($entry['record'], $entry['type'], $entry['content'], $entry['prio'] ?? 0, $entry['ttl']);
