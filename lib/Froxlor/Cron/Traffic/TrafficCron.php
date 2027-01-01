@@ -268,7 +268,7 @@ class TrafficCron extends FroxlorCron
 
 						[$year, $month, $day] = explode("-", $dateTraffic);
 						if ($dateTraffic == $currentDate) {
-							$mailtraffic = $dayTraffic;
+							$mailtraffic += $dayTraffic;
 						} else {
 							// Check if an entry for the given day exists
 							$stmt = Database::prepare("SELECT * FROM `" . TABLE_PANEL_TRAFFIC . "`
@@ -294,6 +294,31 @@ class TrafficCron extends FroxlorCron
 									"mail" => $updRow['mail'] + $dayTraffic,
 									"id" => $updRow['id']
 								]);
+
+								$adm_stmt = Database::prepare("SELECT `id`, `mail` FROM `" . TABLE_PANEL_TRAFFIC_ADMINS . "`
+									WHERE `adminid` = :adminid
+									AND `year` = :year
+									AND `month` = :month
+									AND `day` = :day
+									LIMIT 1
+								");
+								Database::pexecute($adm_stmt, [
+									"adminid" => $row['adminid'],
+									"year" => $year,
+									"month" => $month,
+									"day" => $day
+								]);
+								if ($adm_stmt->rowCount() > 0) {
+									$admRow = $adm_stmt->fetch(PDO::FETCH_ASSOC);
+									$adm_upd_stmt = Database::prepare("UPDATE `" . TABLE_PANEL_TRAFFIC_ADMINS . "` SET
+										`mail` = :mail
+										WHERE `id` = :id
+									");
+									Database::pexecute($adm_upd_stmt, [
+										"mail" => $admRow['mail'] + $dayTraffic,
+										"id" => $admRow['id']
+									]);
+								}
 							}
 						}
 					}
