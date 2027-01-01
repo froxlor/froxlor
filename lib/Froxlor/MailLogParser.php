@@ -146,19 +146,23 @@ class MailLogParser
 	/**
 	 * getLogTimestamp
 	 *
-	 * @param
-	 *            string line
-	 *            return int
+	 * @param string $line
+	 * @param ?int $now
+	 * @return int
 	 */
-	private function getLogTimestamp($line)
+	private function getLogTimestamp($line, ?int $now = null)
 	{
 		$matches = null;
 		if (preg_match("/((?:[A-Z]{3}\s{1,2}\d{1,2}|\d{4}-\d{2}-\d{2}).\d{2}:\d{2}:\d{2})/i", $line, $matches)) {
-			$timestamp = strtotime($matches[1]);
-			if ($timestamp > ($this->startTime + 60 * 60 * 24)) {
-				return strtotime($matches[1] . " -1 year");
+			$now = $now ?? time();
+			$timestamp = strtotime($matches[1], $now);
+			if ($timestamp === false) {
+				return 0;
+			}
+			if (!preg_match("/^\d{4}-\d{2}-\d{2}/", $matches[1]) && $timestamp > ($now + 60 * 60 * 24)) {
+				return strtotime("-1 year", $timestamp);
 			} else {
-				return strtotime($matches[1]);
+				return $timestamp;
 			}
 		} else {
 			return 0;
